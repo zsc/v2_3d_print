@@ -6,140 +6,354 @@
 
 ### 8.1.1 空间布局优化理论
 
-3D打印工作空间设计需要考虑多个约束条件的优化问题。设工作空间为三维区域 $\Omega \subset \mathbb{R}^3$，我们需要优化目标函数：
+3D打印工作空间设计是一个复杂的多目标优化问题，需要在有限空间内平衡效率、安全性和人体工程学。设工作空间为三维区域 $\Omega \subset \mathbb{R}^3$，每个设备位置表示为 $\mathbf{x}_i = (x_i, y_i, z_i)$，我们构建综合优化目标函数：
 
-$$J(\mathbf{x}) = \alpha_1 \cdot A(\mathbf{x}) + \alpha_2 \cdot F(\mathbf{x}) + \alpha_3 \cdot E(\mathbf{x}) - \alpha_4 \cdot S(\mathbf{x})$$
+$$J(\mathbf{X}) = \sum_{k=1}^{4} \alpha_k \cdot f_k(\mathbf{X}) - \sum_{j=1}^{3} \beta_j \cdot g_j(\mathbf{X})$$
 
-其中：
-- $A(\mathbf{x})$：可达性指标（accessibility）
-- $F(\mathbf{x})$：气流效率（flow efficiency）
-- $E(\mathbf{x})$：人机工程学评分（ergonomics）
-- $S(\mathbf{x})$：安全距离惩罚项（safety）
+其中 $\mathbf{X} = \{\mathbf{x}_1, ..., \mathbf{x}_n\}$ 为所有设备位置集合。
+
+**目标函数分量**：
+
+1. **可达性指标** $A(\mathbf{X})$：
+$$A(\mathbf{X}) = \frac{1}{n(n-1)} \sum_{i \neq j} \exp\left(-\frac{d_{ij}^2}{2\sigma_a^2}\right)$$
+
+其中 $d_{ij} = \|\mathbf{x}_i - \mathbf{x}_j\|$ 为设备间距离，$\sigma_a$ 控制可达性衰减率。
+
+2. **气流效率** $F(\mathbf{X})$：
+基于流体动力学，定义气流路径的阻力系数：
+$$F(\mathbf{X}) = \int_{\Gamma} \frac{1}{1 + \sum_i K_i \cdot \exp(-\|\mathbf{r} - \mathbf{x}_i\|/L_i)} d\Gamma$$
+
+其中 $\Gamma$ 为主气流路径，$K_i$ 为设备 $i$ 的阻流系数，$L_i$ 为影响范围。
+
+3. **人机工程学评分** $E(\mathbf{X})$：
+考虑操作频率和移动距离：
+$$E(\mathbf{X}) = -\sum_{i,j} f_{ij} \cdot d_{ij} \cdot h(\theta_{ij})$$
+
+其中 $f_{ij}$ 为从设备 $i$ 到 $j$ 的日均操作频率，$h(\theta_{ij})$ 为角度惩罚函数（避免急转弯）：
+$$h(\theta) = 1 + \lambda \cdot (1 - \cos\theta)$$
+
+4. **安全约束** $S(\mathbf{X})$：
+$$S(\mathbf{X}) = \sum_{i,j} \max(0, d_{min} - d_{ij})^2 + \sum_i \max(0, \mathbf{x}_i \cdot \mathbf{n} - b_{wall})^2$$
+
+确保最小安全距离 $d_{min}$ 和墙壁间隙 $b_{wall}$。
+
+**优化算法**：
+使用模拟退火结合梯度下降：
+$$\mathbf{X}_{k+1} = \mathbf{X}_k - \eta \nabla J + \sqrt{2T_k} \boldsymbol{\xi}_k$$
+
+其中 $T_k$ 为退火温度，$\boldsymbol{\xi}_k \sim \mathcal{N}(0, I)$ 为随机扰动。
 
 ### 8.1.2 通风系统设计
 
-打印过程中产生的有害物质浓度遵循对流-扩散方程：
+打印过程产生的挥发性有机化合物（VOC）和超细颗粒物（UFP）需要专业通风系统处理。污染物传输遵循对流-扩散-反应方程：
 
-$$\frac{\partial C}{\partial t} + \nabla \cdot (\mathbf{v}C) = D\nabla^2 C + S$$
+$$\frac{\partial C}{\partial t} + \nabla \cdot (\mathbf{v}C) = \nabla \cdot (D \nabla C) + S - R$$
 
 其中：
-- $C$：污染物浓度 (mg/m³)
-- $\mathbf{v}$：气流速度场 (m/s)
-- $D$：扩散系数 (m²/s)
-- $S$：源项（打印机排放率）
+- $C(\mathbf{r}, t)$：污染物浓度场 (mg/m³)
+- $\mathbf{v}(\mathbf{r}, t)$：气流速度场 (m/s)，满足不可压缩条件 $\nabla \cdot \mathbf{v} = 0$
+- $D$：扩散张量，各向异性时 $D = \text{diag}(D_x, D_y, D_z)$
+- $S(\mathbf{r}, t)$：源项（打印机排放率）
+- $R$：反应/沉降项
 
-对于稳态情况（$\partial C/\partial t = 0$），换气次数要求：
+**源项建模**：
+打印机 $i$ 的排放率与温度和材料相关：
+$$S_i = \alpha_m \cdot A_{nozzle} \cdot v_{extrude} \cdot \exp\left(-\frac{E_a}{RT}\right)$$
 
-$$ACH = \frac{Q}{V} = \frac{S_{total}}{C_{max} \cdot V}$$
+其中 $\alpha_m$ 为材料排放系数，$E_a$ 为活化能，典型值：
+- PLA: $\alpha_m = 0.1$ mg/g, $E_a = 45$ kJ/mol
+- ABS: $\alpha_m = 0.5$ mg/g, $E_a = 52$ kJ/mol
+- PETG: $\alpha_m = 0.15$ mg/g, $E_a = 48$ kJ/mol
 
-其中 $ACH$ 为每小时换气次数，$Q$ 为通风量，$V$ 为房间体积。
+**换气设计准则**：
+稳态条件下（$\partial C/\partial t = 0$），房间平均浓度：
+$$\bar{C} = \frac{\sum_i S_i}{Q + k_d V}$$
+
+其中 $k_d$ 为沉降率。所需换气次数：
+$$ACH = \frac{Q}{V} = \frac{\sum_i S_i - k_d V \cdot C_{max}}{C_{max} \cdot V}$$
+
+考虑混合效率 $\eta_{mix} \in [0.5, 0.9]$：
+$$ACH_{actual} = \frac{ACH_{ideal}}{\eta_{mix}}$$
+
+**局部排风设计**：
+捕获速度要求（基于势流理论）：
+$$v_c = \frac{Q}{4\pi x^2} \cdot \left(1 + \frac{A_{hood}}{4\pi x^2}\right)$$
+
+其中 $x$ 为距离，$A_{hood}$ 为罩口面积。最小捕获速度：
+$$v_{c,min} = 0.5 + 0.1 \cdot \sqrt{T_{nozzle} - T_{ambient}}$$
 
 ### 8.1.3 噪声控制
 
-多台打印机噪声叠加遵循：
+3D打印机噪声来源包括步进电机、冷却风扇、挤出机构和机械振动。多源噪声场的声压级计算需要考虑相干性和频谱特性。
 
+**噪声源建模**：
+单个打印机的噪声频谱可分解为：
+$$L_i(f) = L_{motor,i}(f) + L_{fan,i}(f) + L_{mech,i}(f)$$
+
+步进电机噪声具有离散频谱特征：
+$$L_{motor}(f) = L_0 + 20\log_{10}\left(\sum_{k=1}^{N} A_k \delta(f - kf_s)\right)$$
+
+其中 $f_s$ 为步进频率，$A_k$ 为第 $k$ 次谐波幅值。
+
+**多源叠加**：
+考虑相位关系的精确叠加：
+$$p_{total}^2 = \sum_{i=1}^{n} p_i^2 + 2\sum_{i<j} p_i p_j \cos(\phi_{ij})$$
+
+转换为声压级：
+$$L_{total} = 10\log_{10}\left(\sum_{i=1}^{n} 10^{L_i/10} + \sum_{i<j} 2\sqrt{10^{(L_i+L_j)/10}} \cdot C_{ij}\right)$$
+
+其中 $C_{ij}$ 为相干系数，非相干源时 $C_{ij} = 0$，简化为：
 $$L_{total} = 10\log_{10}\left(\sum_{i=1}^{n} 10^{L_i/10}\right)$$
 
-隔音材料的传输损失：
+**隔声设计**：
+质量定律（Mass Law）描述单层材料的传输损失：
+$$TL = 20\log_{10}(f \cdot m) - 48 + 10\log_{10}\left(\frac{1}{1 + (f/f_c)^{-2}}\right)$$
 
-$$TL = 20\log_{10}(f \cdot m) - 48$$
+其中 $f_c = \frac{c^2}{2\pi} \sqrt{\frac{\rho}{E h}}$ 为吻合频率，$E$ 为杨氏模量，$h$ 为厚度。
 
-其中 $f$ 为频率(Hz)，$m$ 为材料面密度(kg/m²)。
+复合材料的总传输损失（考虑共振）：
+$$TL_{composite} = TL_1 + TL_2 + 20\log_{10}\left(1 + \frac{d \cdot f}{c}\right) - R_{coupling}$$
+
+其中 $d$ 为空气层厚度，$R_{coupling}$ 为耦合损失。
+
+**主动噪声控制**（ANC）：
+使用自适应滤波器产生反相信号：
+$$y(n) = -\sum_{k=0}^{M-1} w_k(n) x(n-k)$$
+
+权重更新（LMS算法）：
+$$w_k(n+1) = w_k(n) + \mu e(n) x(n-k)$$
+
+其中 $\mu$ 为步长，$e(n)$ 为误差信号。
 
 ```
-工作空间布局示意图：
+噪声控制方案布局：
      
     +------------------+------------------+
-    |                  |                  |
-    |   打印机区域      |    后处理区域     |
+    |  隔声罩 (TL>25dB) |    后处理区域     |
     |   [P1] [P2]      |    [清洗台]      |
-    |   [P3] [P4]      |    [固化箱]      |
-    |                  |                  |
+    |   吸声材料内衬    |    [固化箱]      |
+    |   [P3] [P4]      |    低噪声区      |
+    |  主动降噪系统     |     (<50dB)      |
     +--------+---------+------------------+
-    |        |         |                  |
     | 材料   | 工作台   |    监控站        |
-    | 存储   |         |    [电脑]        |
-    |        |         |    [显示器]      |
+    | 存储   | 减振垫   |    [电脑]        |
+    | 恒温   | 防滑面   |   [降噪耳机]     |
+    | 恒湿   |         |    [显示器]      |
     +--------+---------+------------------+
     
-    通风流向： → → → ↓
-              ↑ ← ← ←
+    声学处理： [吸声] [隔声] [消声器]
+    振动隔离： ===弹簧=== ~~~橡胶垫~~~
 ```
 
 ### 8.1.4 温湿度控制
 
-环境参数对打印质量的影响可通过回归模型量化：
+环境参数对打印质量的影响超越简单线性关系，需要考虑材料相变、热应力和吸湿膨胀等物理过程。
 
-$$Q = \beta_0 + \beta_1 T + \beta_2 H + \beta_3 T^2 + \beta_4 H^2 + \beta_5 TH$$
+**多因素耦合模型**：
+打印质量响应面：
+$$Q(\mathbf{x}) = f(T, H, \dot{T}, \dot{H}, P, v_{air})$$
 
-其中 $T$ 为温度，$H$ 为湿度，$Q$ 为质量指标。
+使用二阶响应面方法（RSM）：
+$$Q = \beta_0 + \sum_{i=1}^{n}\beta_i x_i + \sum_{i=1}^{n}\beta_{ii} x_i^2 + \sum_{i<j}\beta_{ij} x_i x_j + \varepsilon$$
 
-最优控制区间通过约束优化确定：
+参数辨识通过最小二乘法：
+$$\boldsymbol{\beta} = (\mathbf{X}^T\mathbf{X})^{-1}\mathbf{X}^T\mathbf{y}$$
 
-$$\min_{T,H} \sigma_Q^2 \quad \text{s.t.} \quad T \in [T_{min}, T_{max}], H \in [H_{min}, H_{max}]$$
+**温度场分析**：
+室内温度分布满足热传导方程：
+$$\rho c_p \frac{\partial T}{\partial t} = \nabla \cdot (k \nabla T) + q_{source} - h_{conv}(T - T_{\infty})$$
+
+边界条件考虑辐射换热：
+$$-k\frac{\partial T}{\partial n}\bigg|_{wall} = h(T_w - T_{\infty}) + \varepsilon \sigma (T_w^4 - T_{surr}^4)$$
+
+**湿度控制模型**：
+水蒸气质量守恒：
+$$\frac{\partial \rho_v}{\partial t} + \nabla \cdot (\rho_v \mathbf{v}) = \nabla \cdot (D_v \nabla \rho_v) + S_v$$
+
+相对湿度与温度的关系（Magnus公式）：
+$$RH = \frac{e}{e_s(T)} \times 100\% = \frac{e}{610.78 \times \exp\left(\frac{17.27T}{T + 237.3}\right)} \times 100\%$$
+
+**PID控制策略**：
+温湿度解耦控制器：
+$$\begin{bmatrix} u_T \\ u_H \end{bmatrix} = \mathbf{K}_p \mathbf{e} + \mathbf{K}_i \int \mathbf{e} dt + \mathbf{K}_d \frac{d\mathbf{e}}{dt}$$
+
+其中 $\mathbf{K}_p, \mathbf{K}_i, \mathbf{K}_d$ 为增益矩阵，考虑交叉耦合。
+
+**最优控制区间**：
+使用随机优化确定稳健工作点：
+$$\min_{T,H} E[\sigma_Q^2] + \lambda Var[\sigma_Q^2]$$
+
+约束条件：
+$$\begin{cases}
+T \in [T_{glass} - 10, T_{glass} + 30] \\
+H \in [20\%, 60\%] \\
+|\dot{T}| < 2°C/h \\
+|\dot{H}| < 5\%/h
+\end{cases}$$
+
+其中 $T_{glass}$ 为材料玻璃化转变温度。
 
 ## 8.2 多机协同打印策略
 
 ### 8.2.1 任务分配优化
 
-将 $n$ 个打印任务分配到 $m$ 台打印机的组合优化问题：
+多机协同打印的核心是解决异构并行机调度问题（Heterogeneous Parallel Machine Scheduling），这是一个NP-hard问题，需要智能优化算法。
 
-$$\min_{\mathbf{X}} \max_{j \in [1,m]} \sum_{i=1}^{n} x_{ij} \cdot t_{ij}$$
+**问题形式化**：
+给定任务集 $\mathcal{T} = \{T_1, ..., T_n\}$ 和机器集 $\mathcal{M} = \{M_1, ..., M_m\}$，定义决策变量：
+$$x_{ij} = \begin{cases} 1, & \text{任务 } i \text{ 分配给机器 } j \\ 0, & \text{否则} \end{cases}$$
 
-其中 $x_{ij} \in \{0,1\}$ 为分配矩阵，$t_{ij}$ 为任务 $i$ 在机器 $j$ 上的执行时间。
+多目标优化模型：
+$$\begin{align}
+\min_{\mathbf{X}} \quad & f_1 = \max_{j \in [1,m]} C_j \quad \text{(最小化完工时间)} \\
+\min_{\mathbf{X}} \quad & f_2 = \sum_{i,j} x_{ij} \cdot c_{ij} \quad \text{(最小化总成本)} \\
+\min_{\mathbf{X}} \quad & f_3 = \sigma(C_1, ..., C_m) \quad \text{(负载均衡)}
+\end{align}$$
 
-考虑机器异构性，执行时间模型：
+其中 $C_j = \sum_{i=1}^{n} x_{ij} \cdot t_{ij}$ 为机器 $j$ 的完工时间。
 
-$$t_{ij} = \frac{V_i \cdot L_i}{v_j \cdot e_j} + t_{setup,j}$$
+**执行时间建模**：
+考虑机器特性和任务复杂度：
+$$t_{ij} = t_{base,ij} \cdot \prod_{k=1}^{K} \gamma_k^{w_k}$$
 
 其中：
-- $V_i$：任务 $i$ 的体积
-- $L_i$：层数
-- $v_j$：机器 $j$ 的打印速度
-- $e_j$：机器效率系数
-- $t_{setup,j}$：准备时间
+- $t_{base,ij} = \frac{V_i}{A_j \cdot h_j \cdot v_j} + \frac{L_i \cdot t_{layer,j}}{e_j}$
+- $\gamma_k$：影响因子（材料兼容性、几何复杂度、支撑密度等）
+- $w_k$：权重系数
+
+**材料-机器兼容性矩阵**：
+$$\mathbf{C}_{compat} = \begin{bmatrix}
+c_{11} & c_{12} & \cdots & c_{1m} \\
+c_{21} & c_{22} & \cdots & c_{2m} \\
+\vdots & \vdots & \ddots & \vdots \\
+c_{n1} & c_{n2} & \cdots & c_{nm}
+\end{bmatrix}$$
+
+其中 $c_{ij} \in [0, 1]$ 表示兼容性程度，0表示不兼容。
+
+**整数线性规划公式**：
+$$\begin{align}
+\min \quad & z \\
+\text{s.t.} \quad & \sum_{j=1}^{m} x_{ij} = 1, \quad \forall i \in [1,n] \\
+& \sum_{i=1}^{n} x_{ij} \cdot t_{ij} \leq z, \quad \forall j \in [1,m] \\
+& x_{ij} \leq c_{ij}, \quad \forall i,j \\
+& x_{ij} \in \{0,1\}
+\end{align}$$
 
 ### 8.2.2 负载均衡算法
 
-使用贪心算法的近似比为 $\frac{4}{3} - \frac{1}{3m}$。改进的LPT（Longest Processing Time）算法：
+**改进的LPT算法**：
+```
+Algorithm: Enhanced-LPT
+Input: Tasks T[], Machines M[]
+Output: Assignment X[][]
 
-1. 将任务按打印时间降序排列
-2. 依次将任务分配给当前负载最小的机器
-3. 考虑材料兼容性约束
+1. Sort T by decreasing t_i
+2. Initialize L[j] = 0 for all j
+3. For each task i in T:
+   a. Compute effective time: t_eff[j] = t_ij / e_j
+   b. Find j* = argmin{L[j] + t_eff[j]}
+   c. If c_ij* > threshold:
+      Assign task i to machine j*
+      L[j*] += t_ij
+   d. Else:
+      Find next best compatible machine
+4. Apply local search improvements
+```
 
-负载方差最小化：
+**性能保证**：
+LPT算法的近似比：
+$$\frac{C_{LPT}}{C_{OPT}} \leq \frac{4}{3} - \frac{1}{3m}$$
 
-$$\sigma^2 = \frac{1}{m}\sum_{j=1}^{m}(L_j - \bar{L})^2$$
+考虑机器速度差异的修正界：
+$$\frac{C_{LPT}}{C_{OPT}} \leq 1 + \frac{s_{max} - s_{min}}{s_{max} + (m-1)s_{min}}$$
 
-其中 $L_j = \sum_{i} x_{ij} \cdot t_{ij}$ 为机器 $j$ 的总负载。
+**负载均衡度量**：
+1. 方差：$\sigma^2 = \frac{1}{m}\sum_{j=1}^{m}(L_j - \bar{L})^2$
+2. 基尼系数：$G = \frac{\sum_{i<j}|L_i - L_j|}{2m\sum_j L_j}$
+3. 最大偏差：$\Delta_{max} = \max_j L_j - \min_j L_j$
+
+**动态重平衡**：
+运行时负载迁移决策：
+$$\text{Migrate}(i, j_1, j_2) \text{ if } L_{j_1} - L_{j_2} > t_i + \epsilon$$
+
+迁移成本考虑：
+$$C_{migrate} = t_{transfer} + t_{setup,j_2} + t_{context}$$
 
 ### 8.2.3 并行打印同步
 
-对于需要组装的多部件打印，关键路径分析：
+**项目网络建模**：
+使用AON（Activity-On-Node）网络表示任务依赖：
+$$G = (V, E, w)$$
 
-$$T_{critical} = \max_{path} \sum_{i \in path} t_i$$
+其中 $V$ 为任务节点，$E$ 为先序关系，$w$ 为任务持续时间。
 
-松弛时间计算：
+**关键路径算法（CPM）**：
+前向传递计算最早时间：
+$$ES_j = \max_{i \in pred(j)} (ES_i + t_i)$$
+$$EF_j = ES_j + t_j$$
 
-$$slack_i = T_{critical} - (ES_i + t_i)$$
+后向传递计算最晚时间：
+$$LF_i = \min_{j \in succ(i)} (LS_j)$$
+$$LS_i = LF_i - t_i$$
 
-其中 $ES_i$ 为最早开始时间。
+总浮动时间：
+$$TF_i = LS_i - ES_i = LF_i - EF_i$$
+
+**PERT概率分析**：
+任务时间的三点估计：
+$$t_e = \frac{t_o + 4t_m + t_p}{6}$$
+$$\sigma^2 = \left(\frac{t_p - t_o}{6}\right)^2$$
+
+项目完成时间分布（中心极限定理）：
+$$T_{project} \sim N\left(\sum_{i \in CP} t_{e,i}, \sum_{i \in CP} \sigma_i^2\right)$$
+
+完成概率：
+$$P(T \leq T_d) = \Phi\left(\frac{T_d - \mu_T}{\sigma_T}\right)$$
+
+**资源平衡优化**：
+$$\min \sum_{t=1}^{T} \left(R_t - \bar{R}\right)^2$$
+
+其中 $R_t$ 为时刻 $t$ 的资源需求。
 
 ### 8.2.4 故障容错策略
 
-机器可靠性模型（威布尔分布）：
+**可靠性建模**：
+串并联系统可靠性：
+- 串联：$R_s = \prod_{i=1}^{n} R_i$
+- 并联：$R_p = 1 - \prod_{i=1}^{n} (1 - R_i)$
+- k-out-of-n：$R_{k/n} = \sum_{i=k}^{n} \binom{n}{i} R^i (1-R)^{n-i}$
 
-$$R(t) = e^{-(t/\eta)^\beta}$$
+**故障率函数**：
+浴盆曲线模型：
+$$\lambda(t) = \lambda_0 \cdot e^{-\alpha t} + \lambda_c + \beta t^{\beta-1}$$
 
-期望停机时间：
+三个阶段：早期故障、随机故障、磨损故障。
 
-$$E[downtime] = \lambda \cdot MTTR \cdot T$$
+**马尔可夫链分析**：
+状态转移矩阵：
+$$\mathbf{P} = \begin{bmatrix}
+1-\lambda\Delta t & \lambda\Delta t & 0 \\
+\mu\Delta t & 1-\mu\Delta t & 0 \\
+0 & \lambda\Delta t & 1
+\end{bmatrix}$$
 
-其中 $\lambda$ 为故障率，$MTTR$ 为平均修复时间。
+稳态概率求解：
+$$\boldsymbol{\pi} = \boldsymbol{\pi} \mathbf{P}, \quad \sum_i \pi_i = 1$$
 
-冗余分配策略的可用性：
+可用性：
+$$A = \frac{\text{MTTF}}{\text{MTTF} + \text{MTTR}} = \frac{\mu}{\lambda + \mu}$$
 
-$$A_{system} = 1 - \prod_{j=1}^{m}(1 - A_j)$$
+**冗余策略设计**：
+1. **冷备份**：$R_{cold} = R_1 + (1-R_1)R_2$
+2. **热备份**：$R_{hot} = 1 - (1-R_1)(1-R_2)$
+3. **负载分担**：考虑负载对故障率的影响
+
+**最优备件策略**：
+使用(s, S)库存模型：
+$$C(s, S) = K \cdot P(D > s) + h \cdot E[I] + p \cdot E[B]$$
+
+其中 $K$ 为订货成本，$h$ 为持有成本，$p$ 为缺货成本。
 
 ## 8.3 故障预测与预防性维护
 
