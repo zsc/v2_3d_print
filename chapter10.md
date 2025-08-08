@@ -8,10 +8,23 @@
 
 ### 10.1.1 参数化设计的数学基础
 
-参数化建模的核心在于用一组独立参数 $\mathbf{p} = (p_1, p_2, ..., p_n)$ 控制几何形状。设计意图通过约束系统 $\mathbf{C}(\mathbf{p}, \mathbf{x}) = 0$ 表达，其中 $\mathbf{x}$ 是几何实体的坐标。
+参数化建模的核心在于用一组独立参数 $\mathbf{p} = (p_1, p_2, ..., p_n)$ 控制几何形状。设计意图通过约束系统 $\mathbf{C}(\mathbf{p}, \mathbf{x}) = 0$ 表达，其中 $\mathbf{x}$ 是几何实体的坐标。这种表示方法允许设计者通过修改少量参数来探索整个设计空间，实现设计重用和快速迭代。
 
 对于一个参数化实体，其几何表示为：
 $$\mathbf{G}(\mathbf{p}) = \{\mathbf{x} \in \mathbb{R}^3 : \mathbf{C}(\mathbf{p}, \mathbf{x}) = 0\}$$
+
+约束类型的数学分类：
+
+**几何约束**：
+- 距离约束：$\|\mathbf{x}_1 - \mathbf{x}_2\| = d$
+- 角度约束：$\cos^{-1}(\mathbf{v}_1 \cdot \mathbf{v}_2) = \theta$
+- 共面约束：$(\mathbf{x} - \mathbf{x}_0) \cdot \mathbf{n} = 0$
+- 同心约束：$\mathbf{c}_1 = \mathbf{c}_2$
+- 相切约束：$\mathbf{n}_1 \times \mathbf{n}_2 = 0$
+
+**拓扑约束**：
+- 连通性：确保实体保持单连通或多连通
+- 欧拉特征：$V - E + F = 2(1 - g)$，其中$g$是亏格
 
 约束求解器需要找到满足所有约束的配置，这通常转化为非线性优化问题：
 $$\min_{\mathbf{x}} \|\mathbf{C}(\mathbf{p}, \mathbf{x})\|^2$$
@@ -21,19 +34,80 @@ $$\mathbf{x}_{k+1} = \mathbf{x}_k - \mathbf{J}_C^{-1}(\mathbf{x}_k) \cdot \mathb
 
 其中雅可比矩阵 $\mathbf{J}_C = \frac{\partial \mathbf{C}}{\partial \mathbf{x}}$ 的条件数决定了求解稳定性。
 
+**求解稳定性分析**：
+条件数 $\kappa(\mathbf{J}_C) = \|\mathbf{J}_C\| \cdot \|\mathbf{J}_C^{-1}\|$ 表征了问题的数值稳定性：
+- $\kappa < 10$：良态问题
+- $10 \leq \kappa < 100$：中等条件
+- $\kappa \geq 100$：病态问题，需要重新参数化
+
+为改善条件数，可采用约束正则化：
+$$\mathbf{C}_{reg}(\mathbf{p}, \mathbf{x}) = \mathbf{C}(\mathbf{p}, \mathbf{x}) + \epsilon \mathbf{R}(\mathbf{x})$$
+
+其中 $\mathbf{R}(\mathbf{x})$ 是正则化项，$\epsilon$ 是正则化参数。
+
+**约束优先级管理**：
+在过约束系统中，引入分层求解策略：
+$$\min_{\mathbf{x}} \sum_{i=1}^{m} w_i \|\mathbf{C}_i(\mathbf{p}, \mathbf{x})\|^2$$
+
+其中权重 $w_i$ 反映约束优先级：
+- 主要约束：$w_i = 1000$
+- 次要约束：$w_i = 10$
+- 软约束：$w_i = 0.1$
+
 ### 10.1.2 特征树的拓扑稳定性
 
 参数化模型的鲁棒性取决于特征树在参数变化下的拓扑稳定性。定义特征依赖图 $G = (V, E)$，其中节点 $v_i \in V$ 代表特征，边 $(v_i, v_j) \in E$ 表示 $v_j$ 依赖于 $v_i$。
+
+**依赖图的数学特性**：
+
+特征依赖矩阵 $\mathbf{D} \in \{0,1\}^{n \times n}$：
+$$D_{ij} = \begin{cases}
+1 & \text{if feature } j \text{ depends on feature } i \\
+0 & \text{otherwise}
+\end{cases}$$
+
+传递闭包 $\mathbf{D}^* = \sum_{k=1}^{n} \mathbf{D}^k$ 表示所有直接和间接依赖。
 
 特征更新的计算复杂度为：
 $$T(n) = O(n \cdot d_{avg} \cdot t_{feature})$$
 
 其中 $n$ 是特征数量，$d_{avg}$ 是平均依赖深度，$t_{feature}$ 是单个特征重计算时间。
 
+**依赖深度分析**：
+最大依赖链长度：
+$$L_{max} = \max_{i,j} \min\{k : (\mathbf{D}^k)_{ij} > 0\}$$
+
+平均依赖深度：
+$$d_{avg} = \frac{1}{|E|} \sum_{(i,j) \in E} depth(i, j)$$
+
 为保证拓扑稳定性，应满足：
 1. **局部性原则**：参数变化的影响范围最小化
+   - 影响度量：$I(p_i) = |\{v_j : \frac{\partial v_j}{\partial p_i} \neq 0\}|$
+   - 设计目标：$\max_i I(p_i) < n/3$
+
 2. **单调性原则**：参数单调变化不应导致拓扑突变
+   - 拓扑不变量：$\chi(\mathbf{p}) = V(\mathbf{p}) - E(\mathbf{p}) + F(\mathbf{p})$
+   - 稳定条件：$\frac{\partial \chi}{\partial p_i} = 0, \forall i$
+
 3. **完备性原则**：参数空间应覆盖所有合理设计变体
+   - 可达集：$\mathcal{R} = \{\mathbf{G}(\mathbf{p}) : \mathbf{p} \in \mathcal{P}_{valid}\}$
+   - 覆盖率：$\eta = |\mathcal{R}| / |\mathcal{D}_{target}|$
+
+**特征失效检测与恢复**：
+
+特征有效性函数：
+$$V_i(\mathbf{p}) = \begin{cases}
+1 & \text{if feature } i \text{ is valid} \\
+0 & \text{if feature } i \text{ fails}
+\end{cases}$$
+
+失效传播：
+$$V_j(\mathbf{p}) = V_j^{local}(\mathbf{p}) \cdot \prod_{i:(i,j) \in E} V_i(\mathbf{p})$$
+
+恢复策略优先级：
+1. 参数回退：$\mathbf{p}_{safe} = \alpha\mathbf{p}_{new} + (1-\alpha)\mathbf{p}_{old}$
+2. 拓扑重构：重新计算特征顺序
+3. 替代特征：使用备用构造方法
 
 ### 10.1.3 基于历史的建模策略
 
@@ -42,17 +116,76 @@ $$S_{i+1} = O_i(S_i, \mathbf{p}_i)$$
 
 其中 $S_i$ 是第 $i$ 步的几何状态，$\mathbf{p}_i$ 是操作参数。
 
+**操作分类与属性**：
+
+1. **创建操作**（Creation）：
+   $$S_{i+1} = S_i \cup G_{new}(\mathbf{p}_i)$$
+   例如：拉伸(Extrude)、旋转(Revolve)、扫掠(Sweep)
+
+2. **修改操作**（Modification）：
+   $$S_{i+1} = T(S_i, \mathbf{p}_i)$$
+   例如：倒角(Fillet)、倒斜(Chamfer)、壳体(Shell)
+
+3. **布尔操作**（Boolean）：
+   $$S_{i+1} = S_i \star G_i(\mathbf{p}_i)$$
+   其中 $\star \in \{\cup, \cap, \setminus\}$
+
+**增量更新算法**：
+
 为优化重建性能，采用增量式更新策略。设 $\Delta p_j$ 是参数 $p_j$ 的变化，影响传播可通过链式法则计算：
 $$\frac{\partial S_n}{\partial p_j} = \prod_{i=j}^{n-1} \frac{\partial O_i}{\partial S_i} \cdot \frac{\partial O_j}{\partial p_j}$$
 
+脏标记算法（Dirty Flag）：
+```
+DirtySet = {j}
+for i = j+1 to n:
+    if ∃k ∈ DirtySet: (k,i) ∈ E
+        DirtySet = DirtySet ∪ {i}
+        Recompute(feature_i)
+```
+
+**缓存策略**：
+
+多级缓存架构：
+1. **几何缓存**：存储B-rep表示
+   - 内存需求：$M_{geom} = O(V + E + F)$
+2. **网格缓存**：存储三角化结果
+   - 内存需求：$M_{mesh} = O(n_{triangles})$
+3. **评估缓存**：存储中间计算结果
+   - 内存需求：$M_{eval} = O(n_{samples})$
+
+缓存命中率优化：
+$$\eta_{cache} = \frac{N_{hit}}{N_{hit} + N_{miss}}$$
+
+最优缓存大小（基于LRU）：
+$$C_{opt} = \arg\min_C \left[C \cdot c_{memory} + (1 - \eta(C)) \cdot c_{compute}\right]$$
+
+**历史压缩**：
+
+当历史长度超过阈值时，执行压缩：
+1. 合并连续的同类操作
+2. 消除冗余操作（如连续的移动）
+3. 简化复合特征为单一特征
+
+压缩率：
+$$\rho_{compress} = \frac{n_{operations,after}}{n_{operations,before}}$$
+
+目标：$\rho_{compress} < 0.5$ 且保持完全可逆性。
+
 ### 10.1.4 打印友好的参数化策略
 
-针对3D打印的参数化设计应考虑：
+针对3D打印的参数化设计应考虑制造约束的参数化集成，使得设计自动满足可打印性要求。
 
 **最小壁厚约束**：
 $$t_{wall}(\mathbf{p}) \geq t_{min} = \max(2d_{nozzle}, 3\sigma_{material})$$
 
 其中 $d_{nozzle}$ 是喷嘴直径，$\sigma_{material}$ 是材料的特征尺寸（如晶粒大小）。
+
+壁厚的参数化控制：
+$$t(u,v) = t_{base} + \sum_{i=1}^{n} p_i \phi_i(u,v)$$
+
+其中 $\phi_i$ 是基函数，$p_i$ 是控制参数，约束条件：
+$$t_{base} + \min_{u,v} \sum_{i=1}^{n} p_i \phi_i(u,v) \geq t_{min}$$
 
 **悬垂角度约束**：
 对于表面法向量 $\mathbf{n}$，与构建方向 $\mathbf{z}$ 的夹角应满足：
@@ -60,11 +193,61 @@ $$\theta = \arccos(|\mathbf{n} \cdot \mathbf{z}|) \leq \theta_{max}$$
 
 典型地，$\theta_{max} \approx 45°$ 对于无支撑打印。
 
+参数化悬垂控制：
+- 使用锥形过渡：$r(z) = r_0 + z\tan(\theta_{max} - \epsilon)$
+- 引入可变倾角：$\theta(t) = \theta_0 + (\theta_1 - \theta_0)\cdot f(t)$
+  其中 $f(t)$ 是平滑过渡函数
+
 **桥接跨度约束**：
 水平桥接的最大无支撑跨度：
 $$L_{bridge} \leq \frac{4\sigma_y t^3}{3\rho g h}$$
 
 其中 $\sigma_y$ 是材料屈服强度，$t$ 是层厚，$\rho$ 是密度，$h$ 是桥高。
+
+桥接优化策略：
+1. **分段桥接**：将长桥分解为多个短桥
+   $$L_{total} = \sum_{i=1}^{n} L_i, \quad L_i \leq L_{bridge,max}$$
+
+2. **拱形桥接**：使用悬链线或抛物线轮廓
+   $$z(x) = h\left(1 - \left(\frac{2x}{L}\right)^2\right)$$
+
+3. **渐进式桥接**：逐层增加跨度
+   $$L_k = L_0 + k \cdot \Delta L, \quad \Delta L = \frac{v_{print} \cdot t}{\tan(\theta_{sag})}$$
+
+**孔洞补偿**：
+
+FDM打印的圆孔会缩小，需要参数化补偿：
+$$D_{design} = D_{target} + \Delta D$$
+
+补偿量模型：
+$$\Delta D = k_1 \cdot \sqrt{D_{target}} + k_2 \cdot t_{layer} + k_3$$
+
+其中经验系数：
+- $k_1 \approx 0.05-0.08$ mm
+- $k_2 \approx 0.5-1.0$
+- $k_3 \approx 0.1-0.2$ mm
+
+**尖角钝化**：
+
+尖锐内角会导致应力集中和打印困难：
+$$r_{fillet} = \max(r_{min}, k \cdot t_{wall})$$
+
+其中：
+- $r_{min} = 0.5$ mm（最小圆角半径）
+- $k = 0.2-0.3$（圆角系数）
+
+**参数化支撑生成**：
+
+自动支撑的参数化描述：
+$$S(\mathbf{x}) = \begin{cases}
+1 & \text{if } \exists \mathbf{y} \in \Omega: \mathbf{y} = \mathbf{x} + t\mathbf{z}, t > 0, \mathbf{n}(\mathbf{y}) \cdot \mathbf{z} < -\cos(\theta_{max}) \\
+0 & \text{otherwise}
+\end{cases}$$
+
+支撑密度参数：
+- 接触点密度：$\rho_{contact} = \frac{N_{points}}{A_{overhang}}$
+- 支撑填充率：$\eta_{infill} = 10-30\%$
+- 支撑间隙：$gap = 0.1-0.3$ mm（Z方向）
 
 ## 10.2 NURBS到网格转换
 
@@ -92,6 +275,8 @@ $$N_{i,p}(u) = \frac{u - u_i}{u_{i+p} - u_i}N_{i,p-1}(u) + \frac{u_{i+p+1} - u}{
 
 $$\rho(u,v) = \rho_0 \cdot \left(1 + \alpha\sqrt{|K(u,v)|} + \beta|H(u,v)|\right)$$
 
+**曲率计算的数值稳定性**：
+
 高斯曲率和平均曲率通过第一、第二基本形式计算：
 
 第一基本形式：
@@ -115,6 +300,69 @@ M & N
 则：
 $$K = \frac{LN - M^2}{EG - F^2}, \quad H = \frac{EN - 2FM + GL}{2(EG - F^2)}$$
 
+数值稳定性保障：
+- 当 $|EG - F^2| < \epsilon$ 时，使用正则化：$K_{reg} = \frac{LN - M^2}{EG - F^2 + \epsilon}$
+- 采用差分逼近避免二阶导数计算不稳定
+
+**自适应采样策略**：
+
+1. **初始采样**：
+   在参数域上均匀采样：
+   $$u_i = \frac{i}{n_u}, \quad v_j = \frac{j}{n_v}$$
+
+2. **曲率估计**：
+   使用离散曲率估计器：
+   $$K_{discrete} = \frac{2\pi - \sum_{i} \theta_i}{A_{mixed}}$$
+   其中 $\theta_i$ 是顶点周围角，$A_{mixed}$ 是Voronoi面积
+
+3. **细分决策**：
+   $$subdivide = \begin{cases}
+   true & \text{if } \rho(u,v) \cdot edge\_length > \tau \\
+   false & \text{otherwise}
+   \end{cases}$$
+
+4. **递归细分**：
+   使用四叉树结构：
+   ```
+   QuadTree(u0, u1, v0, v1):
+       if need_subdivide(u0, u1, v0, v1):
+           um = (u0 + u1) / 2
+           vm = (v0 + v1) / 2
+           QuadTree(u0, um, v0, vm)
+           QuadTree(um, u1, v0, vm)
+           QuadTree(u0, um, vm, v1)
+           QuadTree(um, u1, vm, v1)
+   ```
+
+**特征保持细分**：
+
+对于尖锐特征（边、角），需要特殊处理：
+
+1. **特征线检测**：
+   $$is\_feature = |\kappa_1 - \kappa_2| > \tau_{feature}$$
+   其中 $\kappa_1, \kappa_2$ 是主曲率
+
+2. **特征线跟踪**：
+   使用梯度下降找到特征线：
+   $$\mathbf{p}_{next} = \mathbf{p} + \alpha \cdot \mathbf{t}_{feature}$$
+   其中 $\mathbf{t}_{feature}$ 是特征方向
+
+3. **特征保持三角化**：
+   在特征线处强制边界约束：
+   $$\mathcal{T}_{constrained} = \{T \in \mathcal{T} : edges(T) \cap features \neq \emptyset\}$$
+
+**多分辨率细分**：
+
+针对3D打印，可以在不同区域使用不同分辨率：
+
+1. **可见表面**：高分辨率 $\rho_{visible} = 1000$ vertices/cm²
+2. **内部结构**：中等分辨率 $\rho_{internal} = 100$ vertices/cm²
+3. **支撑接触面**：低分辨率 $\rho_{support} = 10$ vertices/cm²
+
+分辨率过渡函数：
+$$\rho(\mathbf{p}) = \sum_{i} w_i(\mathbf{p}) \cdot \rho_i$$
+其中 $w_i$ 是基于距离的权重函数。
+
 ### 10.2.3 三角化质量度量
 
 生成的三角网格质量通过以下指标评估：
@@ -124,15 +372,59 @@ $$AR = \frac{4\sqrt{3}A}{a^2 + b^2 + c^2}$$
 
 其中 $A$ 是三角形面积，$a,b,c$ 是边长。$AR \in (0,1]$，等边三角形时 $AR = 1$。
 
+面积计算（海伦公式）：
+$$A = \sqrt{s(s-a)(s-b)(s-c)}$$
+其中 $s = (a+b+c)/2$ 是半周长。
+
+**其他质量指标**：
+
+1. **最小角度量**：
+   $$Q_{angle} = \frac{3\theta_{min}}{\pi}$$
+   其中 $\theta_{min} = \min(\theta_1, \theta_2, \theta_3)$
+
+2. **边长比**：
+   $$Q_{edge} = \frac{\min(a,b,c)}{\max(a,b,c)}$$
+
+3. **形状因子**：
+   $$Q_{shape} = \frac{4\sqrt{3}A}{p^2}$$
+   其中 $p = a + b + c$ 是周长
+
 **二面角偏差**：
 相邻三角形法向量夹角：
 $$\theta_{dihedral} = \arccos(\mathbf{n}_1 \cdot \mathbf{n}_2)$$
 
 理想情况下，$\theta_{dihedral}$ 应小于阈值 $\theta_{smooth}$（通常15-30°）。
 
+二面角的统计分布：
+- 平均值：$\bar{\theta} = \frac{1}{|E|} \sum_{e \in E} \theta_e$
+- 标准差：$\sigma_\theta = \sqrt{\frac{1}{|E|} \sum_{e \in E} (\theta_e - \bar{\theta})^2}$
+- 最大值：$\theta_{max} = \max_{e \in E} \theta_e$
+
 **Hausdorff距离**：
 网格 $M$ 到原始曲面 $S$ 的逼近误差：
 $$d_H(M, S) = \max\left\{\sup_{p \in M} d(p, S), \sup_{q \in S} d(q, M)\right\}$$
+
+快速近似计算：
+1. **采样法**：在网格上随机采样$n$个点
+   $$d_H^{approx} = \max_{i=1}^n d(p_i, S)$$
+
+2. **法向偏差法**：
+   $$d_{normal} \approx \frac{h^2}{8} \cdot \max_{p \in M} |\kappa(p)|$$
+   其中 $h$ 是平均边长，$\kappa$ 是曲率
+
+**网格优化目标函数**：
+
+综合质量指标：
+$$Q_{total} = w_1 Q_{AR} + w_2 Q_{angle} + w_3 Q_{hausdorff} + w_4 Q_{smooth}$$
+
+其中权重典型值：
+- $w_1 = 0.3$（长宽比）
+- $w_2 = 0.2$（角度质量）
+- $w_3 = 0.3$（逼近精度）
+- $w_4 = 0.2$（光滑度）
+
+优化终止条件：
+$$Q_{total} > Q_{threshold} \quad \text{or} \quad \Delta Q < \epsilon$$
 
 ### 10.2.4 缝合与拓扑修复
 
@@ -144,11 +436,71 @@ $$gap(e_1, e_2) = \min_{p_1 \in e_1, p_2 \in e_2} \|p_1 - p_2\|$$
 
 当 $gap < \epsilon_{tolerance}$ 时，执行缝合操作。
 
+快速间隙检测算法：
+1. **空间划分**：使用kd-tree或octree加速查找
+2. **包围盒过滤**：AABB包围盒快速排除远距离边
+3. **精确计算**：只对候选边对计算精确距离
+
+**缝合策略**：
+
+1. **顶点合并**：
+   $$v_{merged} = \frac{v_1 + v_2}{2}$$
+   或使用加权平均：
+   $$v_{merged} = \frac{w_1 v_1 + w_2 v_2}{w_1 + w_2}$$
+   其中权重基于顶点度数或曲率
+
+2. **边缝合**：
+   创建过渡面连接间隙：
+   $$F_{bridge} = \{(v_1^i, v_2^i, v_2^{i+1}, v_1^{i+1})\}$$
+
+3. **拉链缝合**（Zipper）：
+   沿着边界逐步合并对应顶点
+
 **T-顶点消除**：
 T-顶点（一个顶点位于另一条边上）通过边分割消除：
 $$e = (v_1, v_2) \rightarrow \{(v_1, v_t), (v_t, v_2)\}$$
 
 其中 $v_t$ 是投影到边 $e$ 上的T-顶点。
+
+T-顶点检测：
+$$is\_T\_vertex(v, e) = \begin{cases}
+true & \text{if } d(v, e) < \epsilon \text{ and } v \notin \{v_1, v_2\} \\
+false & \text{otherwise}
+\end{cases}$$
+
+**非流形修复**：
+
+1. **悬挂边检测**：
+   $$E_{hanging} = \{e \in E : |\{f \in F : e \in f\}| = 1\}$$
+
+2. **多重边处理**：
+   $$E_{multiple} = \{(e_1, e_2) : vertices(e_1) = vertices(e_2)\}$$
+   合并相邻面或删除重复边
+
+3. **自交检测与处理**：
+   使用BSP树检测自交：
+   $$I = \{(f_1, f_2) : f_1 \cap f_2 \neq \emptyset, f_1 \neq f_2, adjacent(f_1, f_2) = false\}$$
+
+**法向量一致性**：
+
+确保所有面的法向量朝外：
+1. 选择种子面，确定其朝向
+2. 传播到相邻面：
+   $$\mathbf{n}_j = \begin{cases}
+   \mathbf{n}_j & \text{if } \mathbf{n}_i \cdot \mathbf{n}_j > 0 \\
+   -\mathbf{n}_j & \text{if } \mathbf{n}_i \cdot \mathbf{n}_j < 0
+   \end{cases}$$
+3. 处理不连通组件
+
+**水密性检查**：
+
+检查模型是否封闭：
+$$watertight = \forall e \in E : |\{f \in F : e \in f\}| = 2$$
+
+体积计算验证：
+$$V = \frac{1}{6} \sum_{f \in F} (\mathbf{v}_1^f \times \mathbf{v}_2^f) \cdot \mathbf{v}_3^f$$
+
+若$V < 0$，说明法向量朝内；若$V = 0$，可能非水密。
 
 ## 10.3 网格优化与减面算法
 
