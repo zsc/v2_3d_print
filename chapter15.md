@@ -6,144 +6,376 @@
 
 ### 15.1.1 挤出系统故障
 
-挤出系统是FDM打印机最易发生故障的子系统。主要故障模式包括：
+挤出系统是FDM打印机最易发生故障的子系统，占总故障率的35-45%。故障模式涉及热力学、流体力学和材料降解等多个物理过程的耦合。
 
 **堵头(Clogging)机理分析**
 
-堵头形成的物理过程可用Arrhenius方程描述材料降解速率：
+堵头形成涉及三个关键过程：热降解、碳化沉积和流道堵塞。材料在高温区的降解遵循Arrhenius动力学：
 
 $$k_d = A \exp\left(-\frac{E_a}{RT}\right)$$
 
-其中$k_d$为降解速率常数，$E_a$为活化能，典型PLA约为80-100 kJ/mol。
+其中$k_d$为降解速率常数，$E_a$为活化能（PLA: 80-100 kJ/mol, ABS: 120-150 kJ/mol, PETG: 110-130 kJ/mol）。
 
-热端停留时间$t_r$与堵塞概率$P_c$的关系：
+热端温度分布的非均匀性加剧局部碳化：
 
-$$P_c = 1 - \exp\left(-\int_0^{t_r} k_d(T(t)) dt\right)$$
+$$T(z) = T_{block} - \frac{(T_{block} - T_{cold})}{\cosh(mL)} \cdot \cosh(m(L-z))$$
+
+其中$m = \sqrt{hP/kA}$为热传导特征参数，$h$为对流系数，$P$为周长，$k$为导热系数。
+
+堵塞概率的时间演化：
+
+$$P_c(t) = 1 - \exp\left(-\int_0^{t} k_d(T(z,\tau)) \cdot c(\tau) d\tau\right)$$
+
+碳化物浓度$c(t)$遵循一阶反应动力学：
+$$\frac{dc}{dt} = k_d \cdot c_0 - k_{flush} \cdot v_{flow} \cdot c$$
+
+其中$k_{flush}$为冲刷系数，与流速$v_{flow}$成正比。
 
 **挤出机跳齿扭矩分析**
 
-挤出机所需扭矩$\tau_e$由以下分量组成：
+挤出系统的扭矩平衡方程需考虑多个阻力源：
 
-$$\tau_e = \tau_{melt} + \tau_{flow} + \tau_{friction}$$
+$$\tau_e = \tau_{melt} + \tau_{flow} + \tau_{friction} + \tau_{compress} + \tau_{inertia}$$
 
-其中熔融扭矩：
-$$\tau_{melt} = \frac{\pi d^3 L_m}{32} \cdot \frac{\Delta P_{melt}}{L_m}$$
+熔融扭矩（考虑剪切稀化）：
+$$\tau_{melt} = \frac{\pi d^3}{32} \cdot \mu_{eff}(\dot{\gamma}) \cdot \omega$$
 
-流动扭矩（基于Hagen-Poiseuille方程）：
-$$\tau_{flow} = \frac{8\eta Q L_{nozzle}}{\pi r_{nozzle}^4} \cdot \frac{d}{2}$$
+其中有效粘度：
+$$\mu_{eff} = K \cdot \dot{\gamma}^{n-1} = K \cdot \left(\frac{4Q}{\pi r^3}\right)^{n-1}$$
 
-当$\tau_e > \tau_{motor} \cdot i_{gear}$时发生跳齿，其中$i_{gear}$为减速比。
+$K$为稠度系数，$n$为幂律指数（PLA: n≈0.3-0.4）。
+
+喷嘴流动阻力（包含入口效应）：
+$$\tau_{flow} = \left(\frac{8\eta L_{nozzle}}{\pi r_{nozzle}^4} + \frac{\rho v^2}{2} \cdot K_{entrance}\right) \cdot Q \cdot \frac{d_{gear}}{2}$$
+
+入口损失系数$K_{entrance} \approx 0.5$（锐边）到0.05（圆滑过渡）。
+
+齿轮啮合摩擦扭矩：
+$$\tau_{friction} = F_{radial} \cdot \mu_{gear} \cdot r_{pitch} \cdot \frac{1}{\cos(\alpha)}$$
+
+其中$\alpha$为压力角（标准值20°），$\mu_{gear} \approx 0.1-0.15$（钢-黄铜）。
+
+临界跳齿条件：
+$$\tau_e > \tau_{holding} \cdot \sin\left(\frac{\pi}{2N_{teeth}}\right) \cdot i_{gear} \cdot \eta_{trans}$$
+
+传动效率$\eta_{trans} \approx 0.85-0.95$。
 
 ### 15.1.2 运动系统故障诊断
 
+运动系统故障占总故障的25-30%，主要表现为定位精度下降、振动纹路和层移位。
+
 **失步检测与定位偏差**
 
-步进电机失步的临界条件：
+步进电机的扭矩-转角特性遵循正弦关系：
 
-$$\tau_{load} > \tau_{holding} \cdot \sin\left(\frac{\pi}{2} \cdot \frac{\delta}{\theta_s}\right)$$
+$$\tau(\delta) = \tau_{holding} \cdot \sin\left(\frac{N_r \cdot \delta}{2}\right)$$
 
-其中$\theta_s = 1.8°/microsteps$为步距角，$\delta$为负载角。
+其中$N_r$为转子齿数（典型值50），$\delta$为电角度与机械角度之差。
 
-累积定位误差$\epsilon_{pos}$：
+失步的动态判据（考虑惯性）：
 
-$$\epsilon_{pos} = \sum_{i=1}^{n} \epsilon_i + \epsilon_{backlash} + \epsilon_{thermal}$$
+$$J\ddot{\theta} + B\dot{\theta} + \tau_{holding}\sin(\theta - \theta_{cmd}) < \tau_{load}$$
 
-热膨胀误差：
-$$\epsilon_{thermal} = \alpha \cdot L \cdot \Delta T$$
+其中$J$为转动惯量，$B$为阻尼系数。
 
-对于铝型材，$\alpha \approx 23 \times 10^{-6}$ K⁻¹。
+失步概率与加速度的关系：
+
+$$P_{miss} = \Phi\left(\frac{a - a_{critical}}{\sigma_a}\right)$$
+
+其中$\Phi$为正态分布函数，临界加速度：
+$$a_{critical} = \frac{\tau_{available} - \tau_{friction}}{m_{effective}}$$
+
+累积定位误差的统计模型：
+
+$$\epsilon_{pos} = \epsilon_{systematic} + \epsilon_{random} + \epsilon_{thermal} + \epsilon_{compliance}$$
+
+各分量的量级：
+- 系统误差：$\epsilon_{systematic} = \sum_{i} e_i \cdot N_{steps}$（螺距误差累积）
+- 随机误差：$\epsilon_{random} \sim \mathcal{N}(0, \sigma^2 \cdot \sqrt{N})$（随机游走）
+- 热膨胀：$\epsilon_{thermal} = \int_0^L \alpha(T(x)) \cdot \Delta T(x) dx$
+- 柔性变形：$\epsilon_{compliance} = F/k_{system}$
+
+皮带传动的特殊误差源：
+
+$$\epsilon_{belt} = \frac{T_{tension}}{E \cdot A} \cdot L + \epsilon_{tooth} \cdot \sin\left(\frac{2\pi x}{pitch}\right)$$
+
+第一项为弹性伸长，第二项为齿形误差的周期性波动。
 
 **振动模态分析**
 
-系统固有频率通过特征值问题求解：
+多自由度系统的振动方程：
 
-$$\det(K - \omega^2 M) = 0$$
+$$M\ddot{X} + C\dot{X} + KX = F(t)$$
 
-其中$K$为刚度矩阵，$M$为质量矩阵。
+刚度矩阵$K$的构建（以CoreXY为例）：
 
-共振放大因子：
-$$Q = \frac{1}{2\zeta}$$
+$$K = \begin{bmatrix}
+k_{belt} + k_{frame} & -k_{coupling} & 0 \\
+-k_{coupling} & k_{belt} + k_{frame} & 0 \\
+0 & 0 & k_z
+\end{bmatrix}$$
 
-阻尼比$\zeta < 0.05$时易产生明显振纹。
+耦合系数$k_{coupling} = k_{belt} \cdot \cos^2(\theta)$，其中$\theta = 45°$为皮带夹角。
+
+模态振型通过求解广义特征值问题获得：
+
+$$K\phi_i = \omega_i^2 M\phi_i$$
+
+典型振动模式及频率范围：
+- 整机摇摆模态：2-5 Hz（取决于重心高度）
+- 横梁弯曲模态：15-30 Hz（$f \propto \sqrt{EI/mL^4}$）
+- 皮带弦振动：50-200 Hz（$f = \frac{1}{2L}\sqrt{T/\mu}$）
+- 步进电机齿槽效应：200-800 Hz
+
+振动传递函数：
+$$H(\omega) = \frac{X_{output}}{F_{input}} = \sum_{i=1}^{n} \frac{\phi_i \phi_i^T}{m_i(\omega_i^2 - \omega^2 + 2j\zeta_i\omega_i\omega)}$$
+
+Input Shaping振动抑制的零点配置：
+$$A_i = \frac{K^{i/(n-1)}}{1 + K + ... + K^{n-1}}$$
+$$t_i = \frac{i\pi}{\omega_d}$$
+
+其中$K = \exp(-\zeta\pi/\sqrt{1-\zeta^2})$为振动抑制比。
 
 ### 15.1.3 热管理系统故障
 
+热控系统故障占15-20%，直接影响材料流动性和层间结合强度。
+
 **PID失控判据**
 
-温度控制系统稳定性由特征方程根的位置决定：
+温度控制的闭环传递函数：
 
-$$1 + K_p + \frac{K_i}{s} + K_d s = 0$$
+$$G_{closed}(s) = \frac{K_p + K_i/s + K_d s}{1 + (K_p + K_i/s + K_d s) \cdot G_{plant}(s)}$$
 
-Routh-Hurwitz判据给出稳定条件：
-$$K_p > 0, \quad K_i > 0, \quad K_p K_d > K_i$$
+热床/热端的传递函数（一阶加纯延迟）：
+$$G_{plant}(s) = \frac{K_{static}}{1 + \tau s} \cdot e^{-t_d s}$$
+
+其中$K_{static} = \Delta T/P_{heater}$为静态增益，$\tau = mc_p/hA$为时间常数，$t_d$为传输延迟。
+
+Nyquist稳定性判据的相位裕度要求：
+$$PM = 180° + \angle G_{open}(j\omega_{gc}) > 45°$$
+
+其中$\omega_{gc}$为增益交越频率。
+
+自适应PID的参数更新律：
+$$\Delta K_p = -\gamma_p \cdot e(t) \cdot \frac{\partial e}{\partial K_p}$$
+$$\Delta K_i = -\gamma_i \cdot e(t) \cdot \int e(\tau) d\tau$$
+$$\Delta K_d = -\gamma_d \cdot e(t) \cdot \dot{e}(t)$$
 
 **热失控(Thermal Runaway)检测**
 
-温度上升率超过阈值：
-$$\frac{dT}{dt} > \frac{P_{heater}}{m \cdot c_p} - h \cdot A \cdot \frac{T - T_{amb}}{m \cdot c_p}$$
+热平衡方程的完整形式：
 
-当散热项失效（$h \rightarrow 0$）时触发保护。
+$$mc_p\frac{dT}{dt} = P_{heater} \cdot u(t) - h_{conv}A(T-T_{amb}) - \epsilon\sigma A(T^4-T_{amb}^4) - k_{cond}(T-T_{adj})$$
+
+其中包含对流、辐射和传导三种散热机制。
+
+失控检测的多重判据：
+1. 温升率判据：$\dot{T} > \dot{T}_{max}$（典型值5°C/s）
+2. 偏差积分判据：$\int_0^t |T-T_{set}| dt > I_{threshold}$
+3. 功率-温度不匹配：$\frac{\Delta T}{\Delta P} < \epsilon_{expected}$
+4. 热电偶开路检测：$R_{thermistor} > R_{open}$或$< R_{short}$
+
+MOSFET失效的热积累模型：
+$$T_{junction} = T_{case} + P_{loss} \cdot R_{\theta,jc}$$
+$$P_{loss} = I^2 \cdot R_{DS(on)} \cdot (1 + \alpha(T_{junction} - 25°C))$$
+
+温度系数$\alpha \approx 0.005$/°C，形成正反馈可能导致热击穿。
+
+**加热功率衰减分析**
+
+加热器电阻随时间的退化：
+$$R(t) = R_0 \cdot (1 + \beta \cdot \sqrt{t})$$
+
+氧化层生长导致的功率下降：
+$$P(t) = \frac{V^2}{R(t)} = P_0 \cdot \frac{1}{1 + \beta\sqrt{t}}$$
+
+补偿策略的PWM占空比调整：
+$$D_{new} = D_{old} \cdot \frac{R(t)}{R_0} = D_{old} \cdot (1 + \beta\sqrt{t})$$
 
 ### 15.1.4 打印质量缺陷分类
 
-建立缺陷-原因映射矩阵$D$：
+建立多层次的缺陷分类体系，包含几何缺陷、表面缺陷和机械性能缺陷。
 
-```
-        堵头  失步  振动  温控  床平
-层移位   0    1    0.5   0    0
-拉丝     0.8  0    0     1    0
-翘边     0    0    0     0.6  1
-表面质量  0.3  0.2  1     0.7  0
-```
+**缺陷-原因映射的贝叶斯网络**
 
-故障概率向量：
-$$\vec{p}_{fault} = D^T \cdot \vec{p}_{defect}$$
+构建条件概率表(CPT)：
+
+$$P(Defect_i | Cause_j) = \begin{bmatrix}
+0.05 & 0.85 & 0.40 & 0.10 & 0.05 \\
+0.75 & 0.05 & 0.10 & 0.90 & 0.15 \\
+0.10 & 0.05 & 0.15 & 0.60 & 0.85 \\
+0.35 & 0.25 & 0.95 & 0.70 & 0.20 \\
+0.20 & 0.15 & 0.30 & 0.25 & 0.90
+\end{bmatrix}$$
+
+行对应缺陷类型：[层移位, 拉丝, 翘边, 表面振纹, 尺寸偏差]
+列对应故障原因：[堵头, 失步, 振动, 温控, 床平]
+
+多原因耦合的联合概率：
+$$P(D_i | C_1, C_2, ..., C_n) = 1 - \prod_j (1 - P(D_i|C_j) \cdot I(C_j))$$
+
+其中$I(C_j)$为原因存在的指示函数。
+
+**缺陷严重度量化**
+
+引入缺陷严重度指数(DSI)：
+$$DSI = \sum_i w_i \cdot S_i \cdot O_i \cdot D_i$$
+
+其中：
+- $S_i$：严重度(1-10)，影响功能性
+- $O_i$：发生频率(1-10)，统计概率
+- $D_i$：检测难度(1-10)，隐蔽程度
+- $w_i$：权重系数，依应用场景调整
+
+表面粗糙度的频谱分析：
+$$R_a = \frac{1}{L}\int_0^L |z(x)| dx$$
+$$PSD(f) = |FFT(z(x))|^2$$
+
+主频对应的物理意义：
+- 0.1-1 Hz：床平整度问题
+- 1-10 Hz：Z轴导轨不平行
+- 10-100 Hz：挤出脉动
+- >100 Hz：步进电机振动
 
 ## 15.2 诊断决策树与专家系统
 
+现代3D打印机的故障诊断需要融合多源信息，包括传感器数据、历史记录和专家知识。本节构建层次化的诊断框架。
+
 ### 15.2.1 贝叶斯诊断网络
+
+**网络拓扑结构设计**
+
+构建三层贝叶斯网络：
+- 根因层(Root Causes): 部件磨损、参数失调、环境因素
+- 故障层(Faults): 机械故障、电气故障、软件故障
+- 症状层(Symptoms): 可观测的异常现象
 
 给定症状集$S = \{s_1, s_2, ..., s_n\}$，故障$F_i$的后验概率：
 
 $$P(F_i|S) = \frac{P(S|F_i) \cdot P(F_i)}{\sum_j P(S|F_j) \cdot P(F_j)}$$
 
-似然函数假设条件独立：
-$$P(S|F_i) = \prod_{k=1}^{n} P(s_k|F_i)$$
+考虑症状间相关性的改进模型：
+$$P(S|F_i) = P(s_1|F_i) \cdot \prod_{k=2}^{n} P(s_k|s_1,...,s_{k-1}, F_i)$$
+
+使用Noisy-OR门简化条件概率：
+$$P(s_k = 1 | pa(s_k)) = 1 - \prod_{F_i \in pa(s_k)} (1 - p_{ki})^{I(F_i)}$$
+
+其中$p_{ki}$为故障$F_i$单独导致症状$s_k$的概率。
 
 **诊断置信度计算**
 
-引入证据强度权重：
-$$w_k = \log\frac{P(s_k|F_i)}{P(s_k|\neg F_i)}$$
+引入对数似然比(LLR)：
+$$LLR(F_i) = \log\frac{P(S|F_i)}{P(S|\neg F_i)} = \sum_k w_k \cdot I(s_k)$$
 
-累积置信度：
-$$C(F_i) = \frac{1}{1 + \exp(-\sum_k w_k \cdot I(s_k))}$$
+证据权重：
+$$w_k = \log\frac{P(s_k|F_i)}{P(s_k|\neg F_i)} = \log\frac{sensitivity_k}{1-specificity_k}$$
 
-其中$I(s_k)$为症状指示函数。
+置信度的动态更新（序贯诊断）：
+$$C_{t+1}(F_i) = \frac{C_t(F_i) \cdot P(s_{new}|F_i)}{C_t(F_i) \cdot P(s_{new}|F_i) + (1-C_t(F_i)) \cdot P(s_{new}|\neg F_i)}$$
+
+**不确定性量化**
+
+使用信息熵衡量诊断不确定性：
+$$H(F|S) = -\sum_i P(F_i|S) \log P(F_i|S)$$
+
+最大信息增益的测试选择：
+$$s_{next} = \arg\max_{s'} I(F; s'|S) = \arg\max_{s'} [H(F|S) - H(F|S,s')]$$
 
 ### 15.2.2 基于规则的推理引擎
 
-定义产生式规则集：
+**分层规则库构建**
 
+第一层：紧急保护规则（优先级最高）
 ```
-IF (温度波动 > 5°C) AND (PID积分项饱和) 
-THEN 加热器功率不足 (置信度: 0.85)
-
-IF (首层不粘) AND (喷嘴高度正常) AND (床温达标)
-THEN 床面污染 (置信度: 0.75)
+R1: IF (温度 > 300°C) AND (材料 = PLA)
+    THEN 立即断电 (确定性: 1.0)
+    
+R2: IF (位置误差 > 10mm) AND (速度 > 0)
+    THEN 紧急停止 (确定性: 1.0)
 ```
 
-冲突消解采用优先级函数：
-$$Priority = Confidence \times Specificity \times Recency$$
+第二层：故障定位规则
+```
+R3: IF (挤出不足) AND (齿轮转动正常) AND (温度正常)
+    THEN 喷嘴部分堵塞 (置信度: 0.8)
+    
+R4: IF (层移位) AND (皮带张力 < 阈值) AND (加速度 > 3000mm/s²)
+    THEN 皮带打滑 (置信度: 0.85)
+```
+
+第三层：性能优化建议
+```
+R5: IF (表面粗糙) AND (振动频率 = 电机频率) AND (速度 > 60mm/s)
+    THEN 降低打印速度或调整电机电流 (置信度: 0.7)
+```
+
+**模糊推理系统**
+
+将精确值模糊化处理：
+$$\mu_{high}(T) = \frac{1}{1 + \exp(-0.1(T - T_{center}))}$$
+
+模糊规则示例：
+```
+IF temperature IS high AND flow_rate IS low
+THEN clogging_risk IS very_high
+```
+
+去模糊化采用重心法：
+$$y_{crisp} = \frac{\int y \cdot \mu_{output}(y) dy}{\int \mu_{output}(y) dy}$$
+
+**冲突消解策略**
+
+多规则触发时的优先级计算：
+$$Priority(R_i) = w_1 \cdot Certainty + w_2 \cdot Specificity + w_3 \cdot Recency + w_4 \cdot Criticality$$
+
+其中：
+- Specificity = 前件条件数 / 最大条件数
+- Recency = $e^{-\lambda \cdot t_{since\_update}}$
+- Criticality = 故障严重度等级
 
 ### 15.2.3 故障特征提取
 
-振动信号FFT分析：
-$$X(f) = \int_{-\infty}^{\infty} x(t) e^{-j2\pi ft} dt$$
+**时域特征提取**
 
-特征频率识别：
-- 步进电机：$f_{step} = \frac{v_{linear}}{resolution}$
-- 皮带齿：$f_{belt} = \frac{v_{linear}}{pitch}$
-- 轴承滚珠：$f_{ball} = \frac{n \cdot RPM}{60} \cdot \frac{d_{ball}}{D_{pitch}}$
+统计特征向量：
+$$\vec{f}_{time} = [mean, std, skewness, kurtosis, peak, RMS, crest\_factor]$$
+
+各分量计算：
+- 均方根：$RMS = \sqrt{\frac{1}{N}\sum_{i=1}^{N} x_i^2}$
+- 峰值因子：$CF = \frac{max|x_i|}{RMS}$
+- 峭度：$Kurt = \frac{E[(X-\mu)^4]}{\sigma^4} - 3$
+
+趋势特征（用于预测性分析）：
+$$trend = \frac{\sum_{i=1}^{N} (i - \bar{i})(x_i - \bar{x})}{\sum_{i=1}^{N} (i - \bar{i})^2}$$
+
+**频域特征提取**
+
+短时傅里叶变换(STFT)：
+$$X(f, t) = \int_{-\infty}^{\infty} x(\tau) \cdot w(\tau - t) \cdot e^{-j2\pi f\tau} d\tau$$
+
+窗函数选择（Hann窗减少频谱泄露）：
+$$w(n) = 0.5\left(1 - \cos\left(\frac{2\pi n}{N-1}\right)\right)$$
+
+特征频率的物理对应：
+- 步进频率：$f_{step} = \frac{steps/rev \times RPM}{60}$
+- 皮带通过频率：$f_{belt} = \frac{v}{L_{belt}}$
+- 轴承特征频率：
+  - 内圈：$f_{inner} = \frac{n \cdot f_r}{2}\left(1 + \frac{d}{D}\cos\alpha\right)$
+  - 外圈：$f_{outer} = \frac{n \cdot f_r}{2}\left(1 - \frac{d}{D}\cos\alpha\right)$
+  - 滚动体：$f_{ball} = \frac{D \cdot f_r}{2d}\left(1 - \left(\frac{d}{D}\cos\alpha\right)^2\right)$
+
+**小波分析**
+
+连续小波变换用于瞬态故障检测：
+$$CWT(a, b) = \frac{1}{\sqrt{a}} \int x(t) \psi^*\left(\frac{t-b}{a}\right) dt$$
+
+选择Morlet小波分析振动信号：
+$$\psi(t) = e^{-t^2/2} \cdot e^{j\omega_0 t}$$
+
+能量分布特征：
+$$E_j = \sum_k |d_j(k)|^2$$
+
+其中$d_j$为第$j$层小波分解系数。
 
 ## 15.3 预测性维护模型
 
