@@ -4,9 +4,15 @@
 
 ## 7.1 几何校准流程与工具
 
+几何校准是3D打印机调试的首要步骤，决定了打印件的尺寸精度和形状准确性。不良的几何校准会导致层错位、尺寸偏差、翘曲等一系列问题。本节从数学原理出发，建立完整的校准理论框架和实践方法。
+
 ### 7.1.1 坐标系正交性校准
 
-3D打印机的坐标系偏差直接影响打印精度。设打印机名义坐标系为 $(x, y, z)$，实际坐标系为 $(x', y', z')$，两者关系可用变换矩阵表示：
+3D打印机的坐标系偏差直接影响打印精度。理想情况下，XYZ三轴应严格正交，但实际装配中不可避免存在偏差。这些偏差会造成打印件的系统性形变。
+
+#### 数学模型
+
+设打印机名义坐标系为 $(x, y, z)$，实际坐标系为 $(x', y', z')$，两者关系可用变换矩阵表示：
 
 $$
 \begin{bmatrix} x' \\ y' \\ z' \end{bmatrix} = 
@@ -18,71 +24,487 @@ s_x & \gamma_{xy} & \gamma_{xz} \\
 \begin{bmatrix} x \\ y \\ z \end{bmatrix}
 $$
 
-其中 $s_i$ 为各轴缩放系数，$\gamma_{ij}$ 为轴间倾斜角（弧度）。
+其中：
+- $s_i$ 为各轴缩放系数，反映步进误差
+- $\gamma_{ij}$ 为轴间倾斜角（弧度），反映正交性偏差
 
-**XY正交性测试**：打印100mm正方形，测量对角线长度 $d_1, d_2$：
+该矩阵的逆变换用于G-code补偿：
 
 $$
-\gamma_{xy} = \arccos\left(\frac{d_1^2 + d_2^2 - 4L^2}{2L^2}\right)
+\begin{bmatrix} x \\ y \\ z \end{bmatrix} = 
+\begin{bmatrix}
+\frac{1}{s_x} & -\frac{\gamma_{xy}}{s_x s_y} & \frac{\gamma_{xy}\gamma_{yz} - s_y\gamma_{xz}}{s_x s_y s_z} \\
+0 & \frac{1}{s_y} & -\frac{\gamma_{yz}}{s_y s_z} \\
+0 & 0 & \frac{1}{s_z}
+\end{bmatrix}
+\begin{bmatrix} x' \\ y' \\ z' \end{bmatrix}
 $$
 
-其中 $L$ 为正方形边长。当 $|d_1 - d_2| > 0.5\text{mm}$ 时需要机械调整。
+#### XY平面正交性测试
+
+最常见的偏差出现在XY平面。测试方法：
+
+1. **正方形对角线法**：打印100mm正方形，测量对角线长度 $d_1, d_2$
+
+理想正方形对角线长度：$d_{\text{ideal}} = L\sqrt{2} = 141.42\text{mm}$
+
+当XY轴夹角为 $\theta = 90° + \delta$ 时，对角线长度为：
+$$
+d_1 = L\sqrt{2 + 2\sin\delta}, \quad d_2 = L\sqrt{2 - 2\sin\delta}
+$$
+
+反推倾斜角：
+$$
+\gamma_{xy} = \delta = \arcsin\left(\frac{d_1^2 - d_2^2}{4L^2}\right)
+$$
+
+判断标准：
+- $|d_1 - d_2| < 0.2\text{mm}$：优秀，无需调整
+- $0.2\text{mm} < |d_1 - d_2| < 0.5\text{mm}$：可接受，软件补偿
+- $|d_1 - d_2| > 0.5\text{mm}$：需要机械调整
+
+2. **圆形测试法**：打印直径100mm的圆，测量最大最小直径
+
+椭圆方程（倾斜坐标系下的圆）：
+$$
+\frac{x'^2}{a^2} + \frac{y'^2}{b^2} = 1
+$$
+
+其中 $a/b = \sqrt{1 + \tan^2\gamma_{xy}}$
+
+圆度误差：
+$$
+e_{\text{circularity}} = \frac{d_{\max} - d_{\min}}{d_{\text{nominal}}} \times 100\%
+$$
+
+目标：$e_{\text{circularity}} < 0.5\%$
+
+#### Z轴垂直度校准
+
+Z轴与XY平面的垂直度影响层间对齐：
+
+1. **高塔测试**：打印150mm高的细柱（10×10mm截面）
+
+顶部偏移量：
+$$
+\Delta_{xy} = h \cdot \tan\gamma_z
+$$
+
+其中 $\gamma_z = \sqrt{\gamma_{xz}^2 + \gamma_{yz}^2}$ 为Z轴总倾斜角
+
+2. **激光垂直仪法**：使用激光垂直仪或铅垂线
+
+调整目标：$\gamma_z < 0.001$ rad (约0.057°)
+
+#### 机械调整方法
+
+1. **皮带张力调整**：CoreXY系统中，两条皮带张力不均会造成XY倾斜
+
+张力差与倾斜角关系：
+$$
+\gamma_{xy} \approx \frac{\Delta T \cdot L}{E \cdot A \cdot d}
+$$
+
+其中：
+- $\Delta T$：张力差
+- $L$：皮带长度
+- $E$：皮带弹性模量
+- $A$：皮带截面积
+- $d$：皮带轮间距
+
+2. **导轨平行度调整**：使用塞尺和直尺检查
+
+两导轨平行度偏差 $\delta_{\text{rail}}$ 造成的打印误差：
+$$
+e_{\text{print}} = \delta_{\text{rail}} \times \frac{W_{\text{print}}}{W_{\text{rail}}}
+$$
+
+3. **框架垂直度调整**：使用角尺和垫片
+
+框架对角线差异与倾斜关系：
+$$
+\Delta d = 2L \cdot \sin(\gamma/2)
+$$
 
 ### 7.1.2 步进校准（Steps/mm）
 
-步进电机每毫米步数的精确标定：
+步进校准是确保打印尺寸准确的基础。每个轴的步进值决定了电机旋转与实际位移的对应关系。即使使用相同的硬件，由于制造公差和装配差异，实际步进值也需要精确标定。
+
+#### 理论计算
+
+步进电机每毫米步数的基础公式：
 
 $$
 \text{steps/mm} = \frac{N_{\text{steps}} \times M_{\text{micro}}}{L_{\text{move}}}
 $$
 
-- $N_{\text{steps}}$：电机每转步数（通常200或400）
-- $M_{\text{micro}}$：微步细分（1/16, 1/32等）
+参数详解：
+- $N_{\text{steps}}$：电机每转步数
+  - NEMA17标准：200步/转（1.8°步距角）
+  - 高精度电机：400步/转（0.9°步距角）
+- $M_{\text{micro}}$：微步细分
+  - 常用值：1/16（平衡精度与扭矩）
+  - 高端驱动：1/256（TMC2209等）
 - $L_{\text{move}}$：每转移动距离
 
-对于皮带传动：$L_{\text{move}} = N_{\text{teeth}} \times P_{\text{pitch}}$
-对于丝杆传动：$L_{\text{move}} = P_{\text{lead}}$
+#### 不同传动系统的计算
 
-**迭代校准法**：
-1. 移动距离 $L_{\text{commanded}} = 100\text{mm}$
-2. 实测距离 $L_{\text{actual}}$
-3. 新系数：$S_{\text{new}} = S_{\text{old}} \times \frac{L_{\text{commanded}}}{L_{\text{actual}}}$
-4. 重复直到 $|L_{\text{commanded}} - L_{\text{actual}}| < 0.1\text{mm}$
+1. **皮带传动系统**
+
+$$
+L_{\text{move}} = N_{\text{teeth}} \times P_{\text{pitch}}
+$$
+
+GT2皮带示例（20齿轮，2mm齿距）：
+$$
+\text{steps/mm} = \frac{200 \times 16}{20 \times 2} = 80
+$$
+
+皮带拉伸修正：
+$$
+L_{\text{effective}} = L_{\text{nominal}} \times (1 + \epsilon)
+$$
+
+其中应变 $\epsilon = \frac{F}{EA}$，$F$ 为张力，$E$ 为弹性模量，$A$ 为截面积
+
+2. **丝杆传动系统**
+
+$$
+L_{\text{move}} = P_{\text{lead}} / N_{\text{starts}}
+$$
+
+T8丝杆示例（8mm导程，4线）：
+$$
+\text{steps/mm} = \frac{200 \times 16}{8/4} = 1600
+$$
+
+温度补偿（钢制丝杆）：
+$$
+L_T = L_0 (1 + \alpha \Delta T)
+$$
+
+线膨胀系数 $\alpha_{\text{steel}} = 11.7 \times 10^{-6}/°C$
+
+3. **齿轮齿条系统**
+
+$$
+L_{\text{move}} = \pi \times m \times z
+$$
+
+其中 $m$ 为模数，$z$ 为齿数
+
+减速比影响：
+$$
+\text{steps/mm}_{\text{final}} = \text{steps/mm}_{\text{motor}} \times R_{\text{gear}}
+$$
+
+#### 实践校准流程
+
+**多点迭代校准法**：
+
+1. **初始测试**
+   - 指令移动：$L_{\text{cmd}} = [50, 100, 150, 200]\text{mm}$
+   - 记录实测：$L_{\text{act}}^{(i)}$
+
+2. **线性回归分析**
+   
+   建立模型：$L_{\text{act}} = k \cdot L_{\text{cmd}} + b$
+   
+   最小二乘拟合：
+   $$
+   k = \frac{n\sum L_{\text{cmd}}L_{\text{act}} - \sum L_{\text{cmd}}\sum L_{\text{act}}}{n\sum L_{\text{cmd}}^2 - (\sum L_{\text{cmd}})^2}
+   $$
+
+3. **系数修正**
+   $$
+   S_{\text{new}} = S_{\text{old}} \times \frac{1}{k}
+   $$
+
+4. **误差评估**
+   
+   均方根误差：
+   $$
+   \text{RMSE} = \sqrt{\frac{1}{n}\sum_{i=1}^{n}(L_{\text{act}}^{(i)} - L_{\text{cmd}}^{(i)})^2}
+   $$
+   
+   目标：RMSE < 0.05mm
+
+#### 非线性误差处理
+
+实际系统可能存在非线性：
+
+$$
+L_{\text{act}} = L_{\text{cmd}} + a_2 L_{\text{cmd}}^2 + a_3 L_{\text{cmd}}^3
+$$
+
+检测方法：
+1. 等间隔测量10个点
+2. 计算二阶差分：$\Delta^2 L = L_{i+1} - 2L_i + L_{i-1}$
+3. 若 $|\Delta^2 L| > 0.01\text{mm}$，存在显著非线性
+
+补偿策略：
+- 分段线性插值
+- 多项式拟合补偿表
+- 固件级查找表（LUT）
 
 ### 7.1.3 反向间隙补偿
 
-机械传动的反向间隙（backlash）造成位置滞后：
+反向间隙（Backlash）是机械传动系统的固有特性，在运动方向改变时造成位置误差。准确的间隙补偿对提高双向定位精度至关重要。
+
+#### 间隙来源分析
+
+1. **机械间隙来源**
+   - 齿轮啮合间隙：0.05-0.2mm
+   - 丝杆螺母间隙：0.02-0.1mm
+   - 联轴器间隙：0.01-0.05mm
+   - 轴承径向游隙：0.005-0.02mm
+
+总间隙累积：
+$$
+\delta_{\text{total}} = \sqrt{\sum_{i} \delta_i^2}
+$$
+
+2. **弹性变形**
+   
+皮带系统的弹性间隙：
+$$
+\delta_{\text{elastic}} = \frac{F \cdot L}{E \cdot A}
+$$
+
+预紧力优化：
+$$
+F_{\text{optimal}} = 2\sqrt{T_{\text{max}} \cdot k_{\text{belt}}}
+$$
+
+其中 $T_{\text{max}}$ 为最大扭矩，$k_{\text{belt}}$ 为皮带刚度
+
+#### 测量方法
+
+1. **双向定位测试**
 
 ```
     正向运动 →
     ├─────────────┤
-    │             │ ← 间隙 δ
+    │   间隙 δ    │ 
     ├─────────────┤
     ← 反向运动
 ```
 
-补偿模型：
+测量流程：
+- 正向移动到位置 $x_1$，记录 $p_1^+$
+- 反向移动到同一指令位置，记录 $p_1^-$
+- 间隙：$\delta = |p_1^+ - p_1^-|$
+
+2. **圆弧插补测试**
+
+打印圆形，在象限转换点测量不连续性：
+
 $$
-x_{\text{compensated}} = x_{\text{target}} + \delta \cdot \text{sign}(\Delta x) \cdot H(-\Delta x \cdot \Delta x_{\text{prev}})
+\delta_{\text{arc}} = \sqrt{\delta_x^2 + \delta_y^2}
 $$
 
-其中 $H$ 为Heaviside阶跃函数，仅在方向改变时激活补偿。
+3. **激光干涉仪法**（高精度）
+
+位置误差的频谱分析：
+$$
+P(\omega) = \mathcal{F}\{x(t)\}
+$$
+
+间隙在频谱中表现为高频分量。
+
+#### 补偿算法
+
+1. **简单补偿模型**
+
+$$
+x_{\text{comp}} = x_{\text{target}} + \delta \cdot \text{sign}(\Delta x) \cdot H(-\Delta x \cdot \Delta x_{\text{prev}})
+$$
+
+其中 $H$ 为Heaviside阶跃函数，仅在方向改变时激活。
+
+2. **速度相关补偿**
+
+考虑惯性影响：
+$$
+\delta_{\text{dynamic}} = \delta_{\text{static}} \cdot \left(1 - e^{-v/v_0}\right)
+$$
+
+其中 $v_0$ 为特征速度（~10mm/s）
+
+3. **预测补偿算法**
+
+基于路径预瞄：
+$$
+x_{\text{comp}}(t) = x(t) + \delta \cdot \tanh\left(\frac{\dot{x}(t+\tau) - \dot{x}(t)}{\dot{x}_{\text{threshold}}}\right)
+$$
+
+$\tau$ 为预瞄时间（典型值50ms）
+
+#### 软件实现
+
+1. **固件级补偿**（Marlin配置）
+```
+#define BACKLASH_COMPENSATION
+#define BACKLASH_DISTANCE_MM { 0.1, 0.1, 0.05 }
+#define BACKLASH_CORRECTION 0.5  // 50%补偿避免过冲
+```
+
+2. **切片器补偿**
+
+在G-code生成时插入补偿移动：
+```
+G1 X50 Y50 ; 主移动
+G1 X50.1 Y50.1 ; 补偿微动
+G1 X50 Y50 ; 回到目标位置
+```
+
+3. **闭环控制消除**
+
+使用编码器反馈：
+$$
+e(t) = x_{\text{ref}}(t) - x_{\text{encoder}}(t)
+$$
+
+PID控制器自动补偿间隙。
 
 ### 7.1.4 平面度校准
 
-打印平台的平面度用最小二乘法拟合：
+打印平台的平面度直接影响首层附着和打印质量。现代3D打印机通过自动调平系统补偿平台不平整，但理解其数学原理对优化校准至关重要。
 
+#### 平面度数学模型
+
+1. **多项式曲面拟合**
+
+二阶曲面模型：
 $$
 z(x, y) = a_0 + a_1 x + a_2 y + a_3 x^2 + a_4 xy + a_5 y^2
 $$
 
-测量网格点 $(x_i, y_i, z_i)$，最小化误差：
+高阶扩展（四阶）：
+$$
+z(x, y) = \sum_{i=0}^{4}\sum_{j=0}^{4-i} a_{ij} x^i y^j
+$$
+
+2. **最小二乘拟合**
+
+给定测量点 $(x_i, y_i, z_i)$，$i = 1, ..., n$，构造设计矩阵：
 
 $$
-E = \sum_{i=1}^{n} [z_i - z(x_i, y_i)]^2
+\mathbf{A} = \begin{bmatrix}
+1 & x_1 & y_1 & x_1^2 & x_1y_1 & y_1^2 \\
+1 & x_2 & y_2 & x_2^2 & x_2y_2 & y_2^2 \\
+\vdots & \vdots & \vdots & \vdots & \vdots & \vdots \\
+1 & x_n & y_n & x_n^2 & x_ny_n & y_n^2
+\end{bmatrix}
 $$
 
-通过求解法方程 $\mathbf{A}^T\mathbf{A}\vec{a} = \mathbf{A}^T\vec{z}$ 得到系数。
+法方程：
+$$
+\mathbf{A}^T\mathbf{A}\vec{a} = \mathbf{A}^T\vec{z}
+$$
+
+解得系数：
+$$
+\vec{a} = (\mathbf{A}^T\mathbf{A})^{-1}\mathbf{A}^T\vec{z}
+$$
+
+3. **薄板样条插值**（更平滑）
+
+能量泛函最小化：
+$$
+E[z] = \sum_{i=1}^{n}[z(x_i, y_i) - z_i]^2 + \lambda \iint \left[\left(\frac{\partial^2 z}{\partial x^2}\right)^2 + 2\left(\frac{\partial^2 z}{\partial x \partial y}\right)^2 + \left(\frac{\partial^2 z}{\partial y^2}\right)^2\right] dx dy
+$$
+
+解的形式：
+$$
+z(x, y) = a_0 + a_1 x + a_2 y + \sum_{i=1}^{n} w_i U(||(x,y) - (x_i,y_i)||)
+$$
+
+其中 $U(r) = r^2 \log r$ 为径向基函数。
+
+#### 测量策略
+
+1. **网格密度优化**
+
+最小网格数：
+$$
+N_{\text{min}} = \left\lceil \sqrt{\frac{A_{\text{bed}}}{\lambda_{\text{warp}}^2}} \right\rceil
+$$
+
+其中 $\lambda_{\text{warp}}$ 为预期翘曲波长（典型值50mm）
+
+2. **测量点分布**
+
+均匀网格：
+```
+for i in range(N):
+    for j in range(M):
+        x[i,j] = x_min + i * (x_max - x_min) / (N-1)
+        y[i,j] = y_min + j * (y_max - y_min) / (M-1)
+```
+
+自适应加密：在曲率大的区域增加测量点
+$$
+\rho(x, y) \propto |\nabla^2 z(x, y)|
+$$
+
+3. **测量误差处理**
+
+多次测量取平均：
+$$
+\bar{z}_i = \frac{1}{m}\sum_{j=1}^{m} z_i^{(j)}
+$$
+
+异常值剔除（3σ准则）：
+$$
+|z_i^{(j)} - \bar{z}_i| > 3\sigma \Rightarrow \text{剔除}
+$$
+
+#### 补偿实施
+
+1. **静态补偿**
+
+打印前生成补偿网格，存储在EEPROM：
+```
+M420 S1 ; 启用网床补偿
+G29 ; 自动探测生成网格
+M500 ; 保存到EEPROM
+```
+
+2. **动态Z轴跟随**
+
+实时插值计算Z补偿：
+$$
+z_{\text{motor}} = z_{\text{gcode}} - z_{\text{mesh}}(x, y) \cdot F_{\text{fade}}(z)
+$$
+
+淡出函数避免高层震荡：
+$$
+F_{\text{fade}}(z) = \begin{cases}
+1 & z < z_{\text{start}} \\
+\frac{z_{\text{end}} - z}{z_{\text{end}} - z_{\text{start}}} & z_{\text{start}} \leq z \leq z_{\text{end}} \\
+0 & z > z_{\text{end}}
+\end{cases}
+$$
+
+典型值：$z_{\text{start}} = 0$，$z_{\text{end}} = 10\text{mm}$
+
+3. **倾斜平面补偿**
+
+三点确定平面，旋转坐标系：
+$$
+\begin{bmatrix} x' \\ y' \\ z' \end{bmatrix} = 
+\mathbf{R}_z(\psi) \mathbf{R}_y(\theta) \mathbf{R}_x(\phi)
+\begin{bmatrix} x \\ y \\ z \end{bmatrix}
+$$
+
+其中旋转角由三点高度差计算：
+$$
+\theta = \arctan\left(\frac{z_2 - z_1}{x_2 - x_1}\right)
+$$
+$$
+\phi = \arctan\left(\frac{z_3 - z_1}{y_3 - y_1}\right)
+$$
 
 ## 7.2 挤出系数标定方法
 
