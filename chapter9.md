@@ -6,9 +6,9 @@
 
 ### 9.1.1 架构模式分类
 
-打印农场的架构设计直接影响系统的可扩展性、可靠性和维护成本。主要架构模式包括：
+打印农场的架构设计直接影响系统的可扩展性、可靠性和维护成本。架构选择不仅决定了硬件投资，更影响运营效率、故障恢复时间和扩展灵活性。主要架构模式包括：
 
-**集中式架构**：所有打印机连接到中央服务器，由服务器统一管理任务分配、状态监控和数据存储。
+**集中式架构**：所有打印机连接到中央服务器，由服务器统一管理任务分配、状态监控和数据存储。这种架构在小型农场（<20台）中最为常见，实施简单且成本较低。
 
 ```
      [中央服务器]
@@ -22,13 +22,17 @@
 
 $$\rho = \frac{\lambda}{c\mu}$$
 
-平均等待时间（Erlang C公式）：
+稳定性条件要求$\rho < 1$，即$\lambda < c\mu$。当系统接近饱和($\rho \to 1$)时，等待时间急剧增加，这种非线性增长遵循：
 
-$$W_q = \frac{P_c}{c\mu - \lambda}$$
+$$W_q = \frac{P_c}{c\mu - \lambda} = \frac{P_c}{\mu c(1-\rho)}$$
 
-其中$P_c$是所有服务器忙碌的概率。
+其中$P_c$是所有服务器忙碌的概率，可通过Erlang C公式计算：
 
-**分布式架构**：打印机组成对等网络，任务通过分布式协议进行协调。
+$$P_c = \frac{(c\rho)^c}{c!(1-\rho)} \cdot \left[\sum_{k=0}^{c-1}\frac{(c\rho)^k}{k!} + \frac{(c\rho)^c}{c!(1-\rho)}\right]^{-1}$$
+
+集中式架构的优势在于管理简单，所有决策集中处理，便于实施复杂的优化算法。但其劣势也很明显：中央服务器成为性能瓶颈和单点故障。服务器故障将导致整个农场瘫痪，恢复时间取决于备份策略和故障切换速度。
+
+**分布式架构**：打印机组成对等网络，任务通过分布式协议进行协调。每台打印机既是执行单元又是控制节点，通过共识算法实现任务分配和状态同步。
 
 ```
   [P1]---[P2]
@@ -37,11 +41,21 @@ $$W_q = \frac{P_c}{c\mu - \lambda}$$
   [P3]---[P4]
 ```
 
-分布式系统的可靠性更高，单点故障概率降低。若单机可靠性为$R$，则n台机器的系统可靠性：
+分布式系统的可靠性分析需要考虑网络分区和拜占庭故障。若单机可靠性为$R$，网络连通性为$C$，则系统整体可用性：
 
-$$R_{sys} = 1 - (1-R)^n$$
+$$A_{sys} = P(\text{至少}k\text{台正常}) \times P(\text{网络连通})$$
 
-**混合架构**：结合集中控制和局部自治，将打印机分组管理。
+对于n台机器，k-out-of-n系统的可靠性：
+
+$$R_{k/n} = \sum_{i=k}^{n} \binom{n}{i} R^i (1-R)^{n-i}$$
+
+分布式架构中，任务分配通常采用一致性哈希（Consistent Hashing）确保负载均衡。哈希环上的负载方差：
+
+$$\text{Var}(L) = \frac{n}{m^2} \sum_{i=1}^{m} (l_i - \bar{l})^2$$
+
+其中n是任务数，m是节点数，$l_i$是节点i的虚拟节点数。增加虚拟节点可降低负载方差，但会增加元数据开销。
+
+**混合架构**：结合集中控制和局部自治，将打印机分组管理。这种分层设计在大型农场（>50台）中表现优异，兼顾了管理便利性和系统鲁棒性。
 
 ```
     [主控制器]
@@ -53,43 +67,255 @@ $$R_{sys} = 1 - (1-R)^n$$
  [P1-P5]  [P6-P10]
 ```
 
+混合架构的性能可用分层排队网络建模。设主控制器处理能力为$\mu_0$，组控制器为$\mu_g$，打印机为$\mu_p$。系统吞吐量受限于瓶颈层：
+
+$$\text{Throughput} = \min\{\mu_0, \sum_{g}\mu_g, \sum_{p}\mu_p\}$$
+
+组间负载均衡使用加权轮询（Weighted Round Robin），权重基于组内可用产能：
+
+$$w_g = \sum_{i \in g} \mu_i \times (1 - \rho_i) \times A_i$$
+
+其中$A_i$是打印机i的可用性。
+
+**架构选择决策矩阵**：
+
+| 架构类型 | 实施复杂度 | 可靠性 | 扩展性 | 性能开销 | 适用规模 |
+|---------|----------|--------|--------|---------|---------|
+| 集中式 | 低 | 低 | 中 | 低 | <20台 |
+| 分布式 | 高 | 高 | 高 | 高 | >100台 |
+| 混合式 | 中 | 中 | 高 | 中 | 20-100台 |
+
 ### 9.1.2 网络设计原则
 
-打印农场的网络设计需要考虑带宽、延迟和可靠性：
+打印农场的网络设计需要平衡性能需求、成本约束和可靠性要求。网络不仅承载控制命令和数据传输，还支撑实时监控、远程诊断和协同作业。设计原则涵盖带宽规划、拓扑优化、冗余设计和安全隔离。
 
 **带宽需求计算**：
-设单个打印任务的G-code文件大小为$S$（典型值10-100MB），打印时间为$T$（小时），实时监控数据流为$r$（kbps），则单台打印机的平均带宽需求：
 
-$$B = \frac{S}{T \times 3600} + r$$
+网络带宽需求由多个组件构成，需要分别计算并考虑峰值叠加。设单个打印任务的G-code文件大小为$S$（典型值10-100MB），打印时间为$T$（小时），实时监控数据流为$r$（kbps），则单台打印机的平均带宽需求：
 
-对于n台打印机的农场，考虑并发系数$\alpha$（0.3-0.7），总带宽需求：
+$$B_{avg} = \frac{S}{T \times 3600} + r + \delta$$
 
-$$B_{total} = n \times B \times \alpha$$
+其中$\delta$是控制命令和状态更新的开销（通常<1kbps）。
+
+峰值带宽需求（考虑文件传输的突发性）：
+
+$$B_{peak} = \frac{S}{t_{transfer}} + r$$
+
+其中$t_{transfer}$是可接受的文件传输时间（通常30-60秒）。
+
+对于n台打印机的农场，总带宽需求需要考虑并发特性：
+
+$$B_{total} = B_{backbone} + \sum_{i=1}^{k} B_{edge,i}$$
+
+其中骨干网带宽：
+$$B_{backbone} = n \times B_{avg} \times \alpha + \sqrt{n} \times B_{peak}$$
+
+$\alpha$是平均并发系数（0.3-0.7），$\sqrt{n}$项反映了统计复用效应。
+
+边缘网络带宽（每个接入交换机）：
+$$B_{edge} = m \times B_{avg} + 2 \times B_{peak}$$
+
+其中m是接入交换机连接的打印机数（通常5-10台）。
 
 **网络拓扑设计**：
 
-星型拓扑的布线长度最小化问题可表述为：
+拓扑选择影响布线成本、故障容忍度和扩展灵活性。主要拓扑类型的数学分析：
 
-$$\min \sum_{i=1}^{n} d_i$$
+*星型拓扑*的布线长度优化是一个韦伯问题（Weber Problem）：
 
-其中$d_i$是打印机i到交换机的距离。
+$$\min_{(x_c, y_c)} \sum_{i=1}^{n} w_i \cdot d((x_i, y_i), (x_c, y_c))$$
 
-网格拓扑提供冗余路径，路径多样性指标：
+其中$(x_c, y_c)$是中心交换机位置，$w_i$是权重（可反映流量或重要性），$d$是距离函数。
 
-$$D = \frac{\text{独立路径数}}{\text{最小割集大小}}$$
+对于欧氏距离，最优解满足：
+$$\frac{\partial}{\partial x_c} = \sum_{i=1}^{n} \frac{w_i(x_c - x_i)}{d_i} = 0$$
+
+这个非线性方程可用Weiszfeld算法迭代求解。
+
+*网格拓扑*提供路径冗余，其连通性可用代数连通度（Algebraic Connectivity）衡量：
+
+$$\lambda_2(L) = \min_{x \perp \mathbf{1}} \frac{x^T L x}{x^T x}$$
+
+其中$L$是拉普拉斯矩阵，$\lambda_2$是其第二小特征值（Fiedler值）。$\lambda_2$越大，网络越健壮。
+
+对于k-正则网格（每个节点有k条边）：
+$$\lambda_2 \approx \frac{k}{n} \cdot (1 + o(1))$$
+
+*分层拓扑*的性能分析使用排队网络理论。设第i层有$n_i$个节点，处理能力$\mu_i$，则层间流量平衡：
+
+$$\lambda_{i+1} = \lambda_i \times \frac{n_i}{n_{i+1}} \times (1 - p_{local})$$
+
+其中$p_{local}$是本地处理概率。
+
+**冗余路径设计**：
+
+网络可靠性要求任意k-1条链路故障时仍保持连通。这需要至少k条边不相交路径。Menger定理给出了路径数的上界：
+
+$$\kappa(u,v) = \min\{|C|: C \text{是}u\text{-}v\text{割集}\}$$
+
+实际设计中，常用生成树协议（STP）或最短路径桥接（SPB）实现冗余：
+
+冗余开销计算：
+$$\text{Overhead} = \frac{\text{总链路数} - (n-1)}{n-1} \times 100\%$$
+
+对于全冗余（每条关键路径都有备份），开销约为100%。
+
+**网络分割与VLAN设计**：
+
+将网络划分为多个虚拟局域网（VLAN）可提高安全性和性能：
+
+1. **控制VLAN**：承载打印机控制命令，要求低延迟（<10ms）
+2. **数据VLAN**：传输G-code文件，要求高带宽
+3. **监控VLAN**：视频流和传感器数据，允许适度丢包
+4. **管理VLAN**：远程管理和维护接口，需要严格访问控制
+
+VLAN间路由的延迟模型：
+$$D_{total} = D_{proc} + D_{queue} + D_{trans} + D_{prop}$$
+
+其中处理延迟$D_{proc} \approx 10\mu s$，排队延迟$D_{queue} = L/\mu(1-\rho)$，传输延迟$D_{trans} = P/R$，传播延迟$D_{prop} = d/c$。
 
 ### 9.1.3 通信协议选择
 
-**OctoPrint API**：RESTful接口，适合小规模农场
-- 延迟：10-50ms
-- 并发连接数限制：~50
+通信协议的选择直接影响系统的实时性、可靠性和扩展性。不同协议在消息语义、传输保证和资源消耗方面各有特点，需要根据农场规模和业务需求进行选择。
 
-**MQTT协议**：发布/订阅模式，适合大规模部署
-- QoS等级选择：QoS 1（至少一次投递）用于命令，QoS 0用于遥测
-- 消息吞吐量：单broker可达10k msg/s
+**OctoPrint API**：基于HTTP/REST的同步通信模式，是小型农场的首选方案。
 
-**自定义协议**：基于WebSocket的实时双向通信
-- 心跳间隔优化：$T_{heartbeat} = \min(T_{timeout}/3, 30s)$
+协议特性分析：
+- 请求响应模型，语义清晰，易于调试
+- 状态无关性简化了负载均衡和故障恢复
+- JSON数据格式，人机可读，但序列化开销较大
+
+性能模型：
+$$T_{response} = T_{network} + T_{parse} + T_{process} + T_{serialize}$$
+
+其中网络往返时间$T_{network} = 2 \times (T_{prop} + T_{trans})$，在局域网环境下通常10-50ms。
+
+并发处理能力受限于线程池大小和内存：
+$$C_{max} = \min\left\{\frac{M_{available}}{M_{per\_conn}}, N_{threads}\right\}$$
+
+典型配置下（4GB内存，100个线程），并发连接数约50-100。
+
+吞吐量模型（Little's Law）：
+$$\text{Throughput} = \frac{C_{max}}{T_{response}}$$
+
+**MQTT协议**：轻量级发布/订阅模式，特别适合大规模物联网部署。
+
+QoS等级的选择影响可靠性和性能：
+
+| QoS等级 | 语义保证 | 消息开销 | 适用场景 |
+|--------|---------|---------|---------|
+| QoS 0 | 最多一次 | 1×消息 | 遥测数据、状态更新 |
+| QoS 1 | 至少一次 | 2×消息 | 控制命令、配置更改 |
+| QoS 2 | 恰好一次 | 4×消息 | 计费相关、关键操作 |
+
+消息延迟分析（考虑重传）：
+$$E[T_{delivery}] = T_{one\_way} \times \sum_{i=0}^{\infty} (1-p)^i = \frac{T_{one\_way}}{p}$$
+
+其中$p$是单次传输成功率。
+
+Broker性能模型：
+$$R_{max} = \frac{B_{network}}{S_{avg}} \times \eta_{protocol}$$
+
+其中$B_{network}$是网络带宽，$S_{avg}$是平均消息大小，$\eta_{protocol} \approx 0.7$是协议效率。
+
+单个Broker典型性能指标：
+- 消息吞吐量：10k-100k msg/s
+- 并发连接数：10k-100k
+- 消息延迟：<10ms（99分位）
+
+主题层次设计：
+```
+farm/
+├── zone/{zone_id}/
+│   ├── printer/{printer_id}/
+│   │   ├── command/    # 下行控制
+│   │   ├── status/     # 上行状态
+│   │   └── telemetry/  # 遥测数据
+│   └── group/
+│       └── broadcast/  # 组播消息
+└── system/
+    ├── alert/         # 告警
+    └── metrics/       # 性能指标
+```
+
+**WebSocket协议**：全双工实时通信，适合需要低延迟交互的场景。
+
+连接管理策略：
+$$N_{connections} = N_{printers} + N_{monitors} + N_{buffer}$$
+
+其中缓冲连接$N_{buffer} = \alpha \times \sqrt{N_{printers}}$用于快速切换。
+
+心跳机制优化：
+$$T_{heartbeat} = \arg\min_{T} \{P_{false\_positive}(T) + \lambda \times C_{overhead}(T)\}$$
+
+约束条件：
+- 误报率：$P_{false\_positive} = 1 - e^{-\lambda_{network} \times T}$
+- 开销：$C_{overhead} = \frac{1}{T} \times S_{heartbeat}$
+
+典型值：$T_{heartbeat} = \min(T_{timeout}/3, 30s)$
+
+消息帧格式优化：
+```
+[OpCode:1][Length:2-8][Mask:4][Payload:N]
+```
+
+使用二进制帧减少开销：
+$$\text{Efficiency} = \frac{L_{payload}}{L_{payload} + L_{header}} > 95\%$$
+
+**gRPC协议**：基于HTTP/2的高性能RPC框架，适合微服务架构。
+
+性能优势：
+- 多路复用：单连接支持多个并发流
+- 头部压缩：HPACK算法减少元数据开销
+- 流控制：防止快速发送方压垮慢速接收方
+
+流控制窗口优化：
+$$W_{optimal} = \text{BDP} = B \times RTT$$
+
+其中BDP是带宽延迟积。
+
+服务定义示例（Protocol Buffers）：
+```protobuf
+service PrinterControl {
+  rpc StartPrint(PrintJob) returns (JobStatus);
+  rpc GetStatus(PrinterId) returns (stream Status);
+  rpc Emergency Stop(PrinterId) returns (Result);
+}
+```
+
+负载均衡策略：
+- Round-robin：$P_{next} = (P_{current} + 1) \mod N$
+- Least-connection：$P_{selected} = \arg\min_i\{C_i\}$
+- Weighted：$P(i) = \frac{w_i}{\sum_j w_j}$
+
+**协议选择决策树**：
+
+```
+农场规模？
+├── <10台
+│   └── OctoPrint (简单可靠)
+├── 10-50台
+│   ├── 需要实时监控？
+│   │   ├── 是 → WebSocket
+│   │   └── 否 → MQTT QoS 1
+└── >50台
+    ├── 微服务架构？
+    │   ├── 是 → gRPC
+    │   └── 否 → MQTT + Redis
+```
+
+**混合协议架构**：
+
+实际部署often采用多协议组合：
+- 控制平面：gRPC（强类型、高可靠）
+- 数据平面：MQTT（异步、可扩展）
+- 监控平面：WebSocket（实时、交互式）
+- 管理平面：REST（标准、易集成）
+
+协议网关设计：
+$$T_{gateway} = T_{decode\_A} + T_{transform} + T_{encode\_B}$$
+
+转换开销通常<1ms，可忽略不计。
 
 ## 9.2 任务队列与调度算法
 
