@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Untitled</title>
+    <link rel="stylesheet" href="./assets/style.css">
+    <link rel="stylesheet" href="./assets/highlight.css">
+    <script src="./assets/script.js" defer></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$']],
+                displayMath: [['$$', '$$']],
+                processEscapes: false,
+                packages: {'[+]': ['noerrors', 'ams']}
+            },
+            options: {
+                ignoreHtmlClass: 'tex2jax_ignore',
+                processHtmlClass: 'tex2jax_process'
+            },
+            loader: {
+                load: ['[tex]/noerrors', '[tex]/ams']
+            }
+        };
+    </script>
+</head>
+<body>
+    <div class="container">
+        <nav id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>目录</h3>
+                <button id="sidebar-toggle" class="sidebar-toggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+            </div>
+            <ul class="nav-list"><li class=""><a href="./index.html">3D打印：从原理到产业 - 完整技术指南</a></li><li class=""><a href="./chapter1.html">第1章：3D打印基础原理与技术概览</a></li><li class=""><a href="./chapter2.html">第2章：机械系统设计与运动学</a></li><li class=""><a href="./chapter3.html">第3章：控制理论与固件架构</a></li><li class=""><a href="./chapter4.html">第4章：误差分析与精度优化</a></li><li class=""><a href="./chapter5.html">第5章：材料科学与打印参数</a></li><li class=""><a href="./chapter6.html">第6章：切片算法与路径规划</a></li><li class=""><a href="./chapter7.html">第7章：校准与质量控制</a></li><li class=""><a href="./chapter8.html">第8章：个人工作流程优化</a></li><li class=""><a href="./chapter9.html">第9章：打印农场设计与运营</a></li><li class=""><a href="./chapter10.html">第10章：CAD到STL工作流程</a></li><li class=""><a href="./chapter11.html">第11章：数学优化与计算设计</a></li><li class=""><a href="./chapter12.html">第12章：AI驱动的生成式设计</a></li><li class=""><a href="./chapter13.html">第13章：数字后处理技术</a></li><li class=""><a href="./chapter14.html">第14章：物理后处理工艺</a></li><li class=""><a href="./chapter15.html">第15章：故障诊断与维护</a></li><li class=""><a href="./chapter16.html">第16章：产业生态与商业分析</a></li><li class="active"><a href="./CLAUDE.html">Untitled</a></li></ul>
+        </nav>
+        
+        <main class="content">
+            <article>
+                <p>（交流可以用英文，本文档中文，保留这句）</p>
+<h2 id="_1">项目目标</h2>
+<p>编写一份3D 打印机从建造到使用到创作的中文教程markdown，要包含大量的习题和参考答案（答案默认折叠）。习题中能数学算尽量数学算，合适时提及相关函数名但不写代码。
+建造部分主要关注打印核心指标如空间精度、打印速度和哪些设计制造因素有关（进行到误差分析的水平）。使用则关注个人使用者和大规模打印农场两个场景。创作则关心从灵感来源到3D 数字模型加工（拓扑优化，打印友好的设计，也含 AI 生成精修）分发和社区激励等方面，也包含关联的后处理修模上色。
+文件组织是 index.md + chapter1.md + ...
+数学公式用 latex.</p>
+<h2 id="audience">Audience</h2>
+<p>verteran programmer and AI scientists</p>
+<h2 id="_2">章节结构要求</h2>
+<p>每个章节应包含：</p>
+<ol>
+<li><strong>开篇段落</strong>：简要介绍本章内容和学习目标</li>
+<li><strong>文字论述</strong>：以文字论述为主，适当配上公式和 ASCII 图说明。</li>
+<li><strong>本章小结</strong>：总结关键概念和公式</li>
+<li><strong>练习题</strong>：
+   - 每章包含6-8道练习题
+   - 50%基础题（帮助熟悉材料）
+   - 50%挑战题（包括开放性思考题）
+   - 每题提供提示（Hint）
+   - 答案默认折叠，不包含代码</li>
+<li><strong>常见陷阱与错误</strong> (Gotchas)：每章包含该主题的常见错误和调试技巧</li>
+<li><strong>最佳实践检查清单</strong>：每章末尾提供设计审查要点</li>
+</ol>
+            </article>
+            
+            <nav class="page-nav"><a href="./chapter16.html" class="nav-link prev">← 第16章：产业生态与商业分析</a></nav>
+        </main>
+    </div>
+</body>
+</html>
