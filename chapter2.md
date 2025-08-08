@@ -8,11 +8,13 @@
 
 ### 2.1.1 坐标系定义与齐次变换
 
-建立打印机坐标系，原点位于打印平台左前角，X轴向右，Y轴向后，Z轴向上（右手坐标系）。对于任意点P，其位置向量表示为：
+建立打印机坐标系，原点位于打印平台左前角，X轴向右，Y轴向后，Z轴向上（右手坐标系）。这种坐标系定义遵循CNC机床的G-code标准，确保了与切片软件和控制固件的兼容性。理解坐标变换的数学基础对于实现精确的多轴插补和误差补偿至关重要。
+
+对于任意点P，其位置向量表示为：
 
 $$\mathbf{p} = \begin{bmatrix} x \\ y \\ z \\ 1 \end{bmatrix}$$
 
-各轴运动可用齐次变换矩阵描述：
+采用齐次坐标的优势在于将平移和旋转统一为矩阵乘法运算，简化了复合变换的计算。各轴运动可用齐次变换矩阵描述：
 
 $$T_x(\Delta x) = \begin{bmatrix} 
 1 & 0 & 0 & \Delta x \\
@@ -25,156 +27,450 @@ $$T_x(\Delta x) = \begin{bmatrix}
 
 $$\mathbf{p}_f = T_z(\Delta z) \cdot T_y(\Delta y) \cdot T_x(\Delta x) \cdot \mathbf{p}_0$$
 
-由于平移变换的可交换性，变换顺序不影响最终结果。
+由于平移变换的可交换性（阿贝尔群性质），变换顺序不影响最终结果：
+
+$$T_x(a) \cdot T_y(b) = T_y(b) \cdot T_x(a)$$
+
+这一性质极大简化了路径规划算法，允许各轴独立计算运动轨迹。然而，当引入旋转变换（如5轴打印机或床面自动调平）时，变换顺序变得至关重要，需要仔细处理欧拉角的万向锁问题。
 
 ### 2.1.2 正运动学推导
 
+正运动学建立了从关节空间（电机转角）到笛卡尔空间（打印头位置）的映射关系。这一映射的精度直接决定了打印的几何保真度。在实际系统中，还需要考虑传动链的非理想特性，如齿隙、弹性变形和热膨胀等因素。
+
 给定各轴电机转角 $\theta_x, \theta_y, \theta_z$，计算打印头位置。设步进电机步距角为 $\alpha$（典型值1.8°），细分数为 $n$，传动比为 $r$（皮带轮直径或丝杠导程）：
 
-$$x = \frac{\theta_x \cdot r_x}{360°} \cdot \frac{1}{n_x}$$
-$$y = \frac{\theta_y \cdot r_y}{360°} \cdot \frac{1}{n_y}$$
-$$z = \frac{\theta_z \cdot p_z}{360°} \cdot \frac{1}{n_z}$$
+对于皮带传动的X、Y轴：
+$$x = \frac{\theta_x}{\alpha} \cdot \frac{\alpha}{n_x} \cdot \frac{\pi d_x}{360°/\alpha} = \frac{\theta_x \cdot \pi d_x}{360° \cdot n_x}$$
+$$y = \frac{\theta_y \cdot \pi d_y}{360° \cdot n_y}$$
 
-其中 $p_z$ 为Z轴丝杠导程（mm/转）。
+对于丝杠传动的Z轴：
+$$z = \frac{\theta_z}{360°} \cdot \frac{p_z}{n_z}$$
+
+其中 $d_x, d_y$ 为皮带轮直径，$p_z$ 为Z轴丝杠导程（mm/转）。
+
+步进脉冲数与位置的关系更为直接：
+$$x = N_x \cdot \frac{\pi d_x}{S_x \cdot n_x}$$
+
+其中 $N_x$ 为脉冲数，$S_x = 360°/\alpha$ 为电机每转步数（如200步/转）。
+
+逆运动学（从位置求脉冲数）：
+$$N_x = \frac{x \cdot S_x \cdot n_x}{\pi d_x}$$
+
+这个公式是固件中steps_per_mm参数的理论基础。实际标定时，还需要考虑皮带节距、齿形误差等因素，通过打印标准测试件进行经验修正。
 
 ### 2.1.3 工作空间分析
+
+工作空间定义了打印机的物理能力边界，但实际可用空间受多种因素制约。深入理解这些限制有助于优化打印策略和避免机械冲突。工作空间的形状和大小不仅影响可打印物体的尺寸，还影响打印速度和精度的空间分布。
 
 物理工作空间由机械限位决定：
 
 $$W = \{(x,y,z) | 0 \leq x \leq X_{max}, 0 \leq y \leq Y_{max}, 0 \leq z \leq Z_{max}\}$$
 
-有效打印空间需考虑：
-- 喷嘴偏移：$(x_{nozzle}, y_{nozzle})$
-- 床面平整度：$z_{bed}(x,y)$
-- 安全边界：$\delta_{safety}$
+然而，有效打印空间需要考虑多个约束因素：
 
-实际可打印空间：
+**1. 喷嘴偏移与多头打印**
+对于双喷头系统，偏移量$(x_{nozzle}, y_{nozzle})$会减少可用空间：
+$$W_{dual} = W \cap (W - (x_{offset}, y_{offset}, 0))$$
 
-$$W_{print} = \{(x,y,z) | \delta \leq x \leq X_{max}-\delta, \delta \leq y \leq Y_{max}-\delta, z_{bed}(x,y) \leq z \leq Z_{max}\}$$
+**2. 床面形变补偿**
+实际打印平台存在翘曲，通过网格测量获得高度场$z_{bed}(x,y)$：
+$$z_{bed}(x,y) = \sum_{i,j} w_{ij}(x,y) \cdot z_{ij}$$
+其中$w_{ij}$为双线性插值权重。
 
-### 2.1.4 运动解耦优势
+**3. 动态安全边界**
+安全边界$\delta_{safety}$应考虑速度相关的超程：
+$$\delta_{dynamic}(v) = \delta_{static} + \frac{v^2}{2a_{max}}$$
 
-笛卡尔系统的运动解耦带来诸多优势：
+**4. 热膨胀修正**
+温度变化引起的工作空间变化：
+$$W_T = W_0 \cdot [1 + \alpha(T - T_0)]$$
 
-1. **控制简化**：各轴独立PID控制，参数调试互不干扰
-2. **误差独立**：X轴误差不影响Y、Z精度
-3. **标定简单**：可逐轴标定，降低复杂度
-4. **路径规划**：直线插补算法简单，计算量小
+实际可打印空间的完整表达：
 
-解耦条件的数学表达：
+$$W_{print} = \{(x,y,z) | \delta(v) \leq x \leq X_{max}-\delta(v), \delta(v) \leq y \leq Y_{max}-\delta(v), z_{bed}(x,y)+h_{first} \leq z \leq Z_{max}\}$$
 
+其中$h_{first}$为首层高度。
+
+**工作空间利用率优化**
+定义利用率指标：
+$$\eta = \frac{V_{object}}{V_{workspace}} \cdot \frac{t_{print}}{t_{total}}$$
+
+通过智能排布算法（如2D装箱问题的底左算法BL、最佳适应算法BF）可以提高空间利用率。对于打印农场，还需要考虑多机协同的全局优化。
+
+### 2.1.4 运动解耦优势与实现
+
+笛卡尔系统的运动解耦是其最大的架构优势，这种解耦不仅简化了控制算法，还提供了模块化升级的灵活性。深入理解解耦的数学本质和工程实现，对于系统优化至关重要。
+
+**解耦的数学定义**
+
+系统解耦的充要条件是雅可比矩阵为对角阵：
+
+$$\mathbf{J} = \begin{bmatrix}
+\frac{\partial x}{\partial \theta_x} & \frac{\partial x}{\partial \theta_y} & \frac{\partial x}{\partial \theta_z} \\
+\frac{\partial y}{\partial \theta_x} & \frac{\partial y}{\partial \theta_y} & \frac{\partial y}{\partial \theta_z} \\
+\frac{\partial z}{\partial \theta_x} & \frac{\partial z}{\partial \theta_y} & \frac{\partial z}{\partial \theta_z}
+\end{bmatrix} = \begin{bmatrix}
+J_{xx} & 0 & 0 \\
+0 & J_{yy} & 0 \\
+0 & 0 & J_{zz}
+\end{bmatrix}$$
+
+这意味着：
 $$\frac{\partial x}{\partial \theta_y} = \frac{\partial x}{\partial \theta_z} = 0$$
 $$\frac{\partial y}{\partial \theta_x} = \frac{\partial y}{\partial \theta_z} = 0$$
 $$\frac{\partial z}{\partial \theta_x} = \frac{\partial z}{\partial \theta_y} = 0$$
 
+**工程优势分析**
+
+1. **控制器设计简化**
+   各轴可独立设计PID控制器：
+   $$u_i(t) = K_{p,i}e_i(t) + K_{i,i}\int e_i(t)dt + K_{d,i}\frac{de_i(t)}{dt}$$
+   无需考虑交叉耦合项，大幅降低调参复杂度。
+
+2. **误差传播隔离**
+   位置误差的协方差矩阵为对角阵：
+   $$\mathbf{\Sigma}_{xyz} = \begin{bmatrix}
+   \sigma_x^2 & 0 & 0 \\
+   0 & \sigma_y^2 & 0 \\
+   0 & 0 & \sigma_z^2
+   \end{bmatrix}$$
+   各轴误差统计独立，简化了误差分析和补偿。
+
+3. **计算效率提升**
+   直线插补只需独立计算各轴步数：
+   $$N_i = \lfloor |\Delta_i| \cdot steps\_per\_mm_i + 0.5 \rfloor$$
+   相比耦合系统的矩阵运算，计算复杂度从O(n³)降至O(n)。
+
+4. **模块化与可维护性**
+   - 单轴故障不影响其他轴
+   - 可独立升级某一轴的电机或传动系统
+   - 标定过程可分解为三个独立的一维问题
+
+**解耦的限制与补偿**
+
+实际系统中完全解耦是理想化的，存在以下耦合因素：
+
+1. **结构柔性耦合**：框架变形导致的轴间干扰
+   $$\Delta x_{flex} = \frac{F_y \cdot L^3}{3EI_{frame}}$$
+
+2. **热膨胀耦合**：温度场不均匀导致的几何变化
+   $$\delta_{thermal} = \int_0^L \alpha(T(s) - T_0)ds$$
+
+3. **动态耦合**：高加速度下的惯性力交互
+   $$F_{coupling} = m_{moving} \cdot a_{perpendicular}$$
+
+通过前馈补偿可部分消除这些耦合效应：
+$$u_{compensated} = u_{nominal} + K_{coupling} \cdot \hat{d}_{coupling}$$
+
 ## 2.2 Delta并联机构正逆解
 
-Delta打印机采用并联机构，三个伺服臂协同运动控制打印头位置。其高速度、高精度特性适合大批量生产。
+Delta打印机采用并联机构，三个伺服臂协同运动控制打印头位置。其高速度、高精度特性适合大批量生产。与串联机构相比，并联机构的惯量集中在基座，运动部件轻量化，使得Delta打印机能够实现极高的加速度（可达20000mm/s²）和打印速度（可达500mm/s）。然而，这种架构的运动学复杂性也带来了独特的挑战，需要深入理解其数学原理才能充分发挥其性能优势。
 
 ### 2.2.1 几何模型建立
 
-定义关键几何参数：
-- $R$：上平台（电机安装）半径
-- $r$：下平台（打印头）半径  
-- $L$：主动臂长度
-- $l$：从动臂长度
-- $h$：零位时平台间距
+Delta机构的几何配置直接决定了其工作空间形状和运动特性。通过精心设计几何参数，可以优化速度、精度和工作空间的平衡。标准Delta配置采用120°对称分布，但也存在非对称变体以适应特殊需求。
 
-建立坐标系，原点在上平台中心，三个电机位置：
+定义关键几何参数：
+- $R$：上平台（电机安装）半径 - 决定机构整体尺寸
+- $r$：下平台（打印头）半径 - 影响工作空间中心区域  
+- $L$：主动臂长度 - 电机驱动的垂直运动臂
+- $l$：从动臂长度 - 万向节连接的被动臂
+- $h$：零位时平台间距 - 影响Z向工作范围
+
+建立坐标系，原点在上平台中心，Z轴向下为正。三个电机按120°均布：
 
 $$A_1 = (R, 0, 0)$$
-$$A_2 = (-R/2, R\sqrt{3}/2, 0)$$
-$$A_3 = (-R/2, -R\sqrt{3}/2, 0)$$
+$$A_2 = (-R/2, R\sqrt{3}/2, 0) = R(\cos(120°), \sin(120°), 0)$$
+$$A_3 = (-R/2, -R\sqrt{3}/2, 0) = R(\cos(240°), \sin(240°), 0)$$
 
-打印头连接点相对于打印头中心：
+打印头连接点相对于打印头中心，保持相同的120°对称：
 
 $$B_1 = (r, 0, 0)$$
 $$B_2 = (-r/2, r\sqrt{3}/2, 0)$$
 $$B_3 = (-r/2, -r\sqrt{3}/2, 0)$$
 
+**几何参数优化准则**：
+- 工作空间最大化：$l/L \approx 2.5-3$
+- 灵巧度优化：$r/R \approx 0.2-0.3$
+- 刚度考虑：$L$ 不宜过长，避免弯曲变形
+- 干涉避免：确保臂间最小夹角 > 15°
+
 ### 2.2.2 逆运动学解析解
+
+逆运动学是Delta控制的核心，其解析解的存在使得实时控制成为可能。与正运动学需要迭代求解不同，逆运动学可以直接计算，这是Delta机构的重要优势。解的唯一性和连续性保证了运动的平滑性。
 
 给定打印头位置 $P = (x, y, z)$，求解三个电机的垂直位移 $d_1, d_2, d_3$。
 
-对于第i个运动链，约束方程为：
+**约束方程推导**
+
+对于第i个运动链，从动臂长度恒定构成球面约束：
+
+$$|\mathbf{C}_i - \mathbf{E}_i| = l$$
+
+其中：
+- $\mathbf{C}_i = \mathbf{A}_i + d_i \mathbf{\hat{z}}$ 为主动臂末端（肘关节）位置
+- $\mathbf{E}_i = \mathbf{P} + \mathbf{B}_i$ 为打印头上的连接点位置
+
+展开约束方程：
 
 $$|\mathbf{P} + \mathbf{B}_i - (\mathbf{A}_i + d_i \mathbf{\hat{z}})| = l$$
 
-展开得到：
-
 $$(x + B_{ix} - A_{ix})^2 + (y + B_{iy} - A_{iy})^2 + (z - d_i)^2 = l^2$$
 
-整理为关于 $d_i$ 的二次方程：
+记 $K_{ix} = x + B_{ix} - A_{ix}$，$K_{iy} = y + B_{iy} - A_{iy}$，整理为标准二次方程：
 
-$$d_i^2 - 2zd_i + (x + B_{ix} - A_{ix})^2 + (y + B_{iy} - A_{iy})^2 + z^2 - l^2 = 0$$
+$$d_i^2 - 2zd_i + (K_{ix}^2 + K_{iy}^2 + z^2 - l^2) = 0$$
 
-解得：
+**解的判别与选择**
 
-$$d_i = z \pm \sqrt{l^2 - (x + B_{ix} - A_{ix})^2 - (y + B_{iy} - A_{iy})^2}$$
+判别式：
+$$\Delta_i = 4z^2 - 4(K_{ix}^2 + K_{iy}^2 + z^2 - l^2) = 4(l^2 - K_{ix}^2 - K_{iy}^2)$$
 
-选择物理可行解（通常为负号，表示臂向下）。
+解存在条件：$\Delta_i \geq 0$，即 $K_{ix}^2 + K_{iy}^2 \leq l^2$
+
+解为：
+$$d_i = z \pm \sqrt{l^2 - K_{ix}^2 - K_{iy}^2}$$
+
+物理可行解的选择：
+- 工作模式（elbow-down）：取负号，$d_i = z - \sqrt{l^2 - K_{ix}^2 - K_{iy}^2}$
+- 倒置模式（elbow-up）：取正号，较少使用
+
+**计算优化**
+
+为提高实时性，可预计算常量：
+$$K_{const,i} = (B_{ix} - A_{ix})^2 + (B_{iy} - A_{iy})^2$$
+
+运行时只需计算：
+$$d_i = z - \sqrt{l^2 - (x - A_{ix})^2 - (y - A_{iy})^2 - K_{const,i} - 2x B_{ix} - 2y B_{iy}}$$
 
 ### 2.2.3 正运动学数值解
 
-给定 $d_1, d_2, d_3$，求解打印头位置，需要解非线性方程组：
+正运动学问题在Delta机构中没有封闭解析解，必须采用数值方法。这在标定和仿真中经常需要，虽然不用于实时控制，但对系统分析至关重要。选择合适的数值方法和初值策略对收敛速度和稳定性影响很大。
 
-$$f_i(x,y,z) = (x + B_{ix} - A_{ix})^2 + (y + B_{iy} - A_{iy})^2 + (z - d_i)^2 - l^2 = 0$$
+**问题表述**
 
-使用牛顿-拉弗森迭代：
+给定 $d_1, d_2, d_3$，求解打印头位置 $\mathbf{P} = (x, y, z)$，等价于解非线性方程组：
 
+$$f_i(x,y,z) = (x + B_{ix} - A_{ix})^2 + (y + B_{iy} - A_{iy})^2 + (z - d_i)^2 - l^2 = 0, \quad i=1,2,3$$
+
+**牛顿-拉弗森方法**
+
+迭代公式：
 $$\mathbf{P}_{k+1} = \mathbf{P}_k - \mathbf{J}^{-1} \mathbf{f}(\mathbf{P}_k)$$
 
-其中雅可比矩阵：
+雅可比矩阵元素：
+$$J_{ij} = \frac{\partial f_i}{\partial p_j}$$
 
-$$\mathbf{J} = \begin{bmatrix}
-\frac{\partial f_1}{\partial x} & \frac{\partial f_1}{\partial y} & \frac{\partial f_1}{\partial z} \\
-\frac{\partial f_2}{\partial x} & \frac{\partial f_2}{\partial y} & \frac{\partial f_2}{\partial z} \\
-\frac{\partial f_3}{\partial x} & \frac{\partial f_3}{\partial y} & \frac{\partial f_3}{\partial z}
-\end{bmatrix}$$
-
-偏导数计算：
-
+其中：
 $$\frac{\partial f_i}{\partial x} = 2(x + B_{ix} - A_{ix})$$
 $$\frac{\partial f_i}{\partial y} = 2(y + B_{iy} - A_{iy})$$
 $$\frac{\partial f_i}{\partial z} = 2(z - d_i)$$
 
+简化后：
+$$\mathbf{J} = 2\begin{bmatrix}
+K_{1x} & K_{1y} & z - d_1 \\
+K_{2x} & K_{2y} & z - d_2 \\
+K_{3x} & K_{3y} & z - d_3
+\end{bmatrix}$$
+
+**收敛性分析**
+
+收敛条件：
+1. 初值足够接近真解：$||\mathbf{P}_0 - \mathbf{P}^*|| < \rho$
+2. 雅可比矩阵非奇异：$\det(\mathbf{J}) \neq 0$
+3. Lipschitz连续性满足
+
+收敛速度：二次收敛
+$$||\mathbf{P}_{k+1} - \mathbf{P}^*|| \leq C ||\mathbf{P}_k - \mathbf{P}^*||^2$$
+
+**初值选择策略**
+
+1. **几何中心法**：
+   $$\mathbf{P}_0 = (0, 0, \bar{d})$$
+   其中 $\bar{d} = (d_1 + d_2 + d_3)/3$
+
+2. **线性近似法**：
+   在工作空间中心附近线性化，得到近似解作为初值
+
+3. **查表插值法**：
+   预计算网格点的正解，运行时插值获得初值
+
+**替代方法**
+
+1. **最小二乘法**：
+   $$\min_{\mathbf{P}} \sum_{i=1}^3 f_i^2(\mathbf{P})$$
+   使用Levenberg-Marquardt算法求解
+
+2. **几何迭代法**：
+   利用三球交点的几何意义，通过构造辅助平面简化计算
+
+典型收敛判据：
+$$||\mathbf{f}(\mathbf{P}_k)|| < \epsilon_f = 10^{-6}$$
+$$||\mathbf{P}_{k+1} - \mathbf{P}_k|| < \epsilon_p = 10^{-9}$$
+
 ### 2.2.4 奇异位形与工作空间
 
-奇异位形发生在雅可比矩阵行列式为零时：
+奇异位形是并联机构的固有特性，在这些位置机构失去某些自由度或获得额外自由度。理解奇异性对于路径规划和工作空间设计至关重要。Delta机构的工作空间呈现独特的倒置圆锥形状，这种形状由机构几何和运动约束共同决定。
 
+**奇异位形的数学条件**
+
+奇异发生在雅可比矩阵行列式为零时：
 $$\det(\mathbf{J}) = 0$$
 
-物理意义：
-- **边界奇异**：打印头接近工作空间边界
-- **内部奇异**：特定姿态下失去自由度
+对于Delta机构，雅可比矩阵：
+$$\mathbf{J} = \begin{bmatrix}
+\vec{s}_1^T \\
+\vec{s}_2^T \\
+\vec{s}_3^T
+\end{bmatrix}$$
 
-工作空间体积可通过蒙特卡洛法估算：
+其中$\vec{s}_i$为第i条从动臂的单位方向向量。
 
-$$V_{workspace} = V_{box} \cdot \frac{N_{valid}}{N_{total}}$$
+**奇异位形分类**
 
-其中 $N_{valid}$ 为逆运动学有解的采样点数。
+1. **输入奇异**（逆运动学奇异）
+   - 发生条件：某个从动臂完全伸展
+   - 物理表现：无法到达目标位置
+   - 数学表达：$l^2 = (x + B_{ix} - A_{ix})^2 + (y + B_{iy} - A_{iy})^2$
+
+2. **输出奇异**（正运动学奇异）
+   - 发生条件：三条从动臂共面
+   - 物理表现：获得额外自由度（旋转）
+   - 判断条件：$(\vec{s}_1 \times \vec{s}_2) \cdot \vec{s}_3 = 0$
+
+3. **组合奇异**
+   - 同时满足输入和输出奇异条件
+   - 极少出现，但最危险
+
+**工作空间计算**
+
+工作空间定义为所有可达位置的集合：
+$$W = \{\mathbf{P} \in \mathbb{R}^3 | \exists d_i \in [d_{min}, d_{max}], f_i(\mathbf{P}) = 0\}$$
+
+**边界确定方法**
+
+1. **解析法**（简化情况）
+   对于对称Delta，工作空间轴对称，可在子空间求解
+
+2. **离散化方法**
+   网格化空间，检查每个点：
+   ```
+   for x in x_range:
+     for y in y_range:
+       for z in z_range:
+         if inverse_kinematics_exists(x,y,z):
+           workspace.add((x,y,z))
+   ```
+
+3. **蒙特卡洛法**
+   随机采样估计体积：
+   $$V_{workspace} = V_{box} \cdot \frac{N_{valid}}{N_{total}}$$
+   
+   收敛率：$\sigma_V = V_{box}\sqrt{\frac{p(1-p)}{N}}$
+   其中$p = N_{valid}/N_{total}$
+
+**工作空间形状特征**
+
+1. **水平截面**：随高度变化的圆形或六边形
+2. **垂直截面**：花瓣形或三叶草形
+3. **体积比**：$V_{useful}/V_{total} \approx 0.3-0.4$
+
+**工作空间优化**
+
+目标函数：
+$$\max J = w_1 V_{workspace} + w_2 \bar{\mu} - w_3 \sigma_{\mu}$$
+
+约束条件：
+- 结构干涉：$\theta_{min} > 15°$
+- 刚度要求：$\kappa_{max} < 100$
+- 尺寸限制：$R + l < L_{max}$
 
 ### 2.2.5 灵巧度分析
 
-定义条件数衡量运动性能：
+灵巧度是评价机构运动性能的重要指标，反映了机构在不同方向上的运动能力均匀性。高灵巧度区域适合精密操作，低灵巧度区域则可能出现控制困难和精度下降。对于Delta打印机，灵巧度在工作空间中心最佳，向边缘递减。
 
-$$\kappa(\mathbf{J}) = ||\mathbf{J}|| \cdot ||\mathbf{J}^{-1}||$$
+**灵巧度定义**
+
+条件数定义：
+$$\kappa(\mathbf{J}) = ||\mathbf{J}||_2 \cdot ||\mathbf{J}^{-1}||_2 = \frac{\sigma_{max}}{\sigma_{min}}$$
+
+其中$\sigma_{max}, \sigma_{min}$为雅可比矩阵的最大、最小奇异值。
 
 灵巧度指标：
+$$\mu = \frac{1}{\kappa(\mathbf{J})} = \frac{\sigma_{min}}{\sigma_{max}} \in [0,1]$$
 
-$$\mu = \frac{1}{\kappa(\mathbf{J})}$$
+**物理意义**
 
-$\mu$ 接近1表示各向同性好，接近0表示接近奇异。优化目标：
+1. **速度各向同性**
+   $$\frac{v_{max}}{v_{min}} = \kappa(\mathbf{J})$$
+   条件数大表示某些方向速度受限。
 
-$$\max \int_{W} \mu(x,y,z) \, dV$$
+2. **力传递效率**
+   $$\eta_{force} = \frac{F_{output,min}}{F_{output,max}} = \mu$$
+   灵巧度低时，某些方向力输出能力弱。
+
+3. **误差放大系数**
+   $$\frac{||\Delta \mathbf{P}||}{||\Delta \mathbf{d}||} \leq \kappa(\mathbf{J})$$
+   条件数大时，输入误差被放大。
+
+**全局灵巧度指标**
+
+1. **全局条件指标**（GCI）
+   $$GCI = \frac{\int_W \mu dV}{\int_W dV} = \bar{\mu}$$
+
+2. **全局梯度指标**（GGI）  
+   $$GGI = \sqrt{\frac{\int_W ||\nabla\mu||^2 dV}{\int_W dV}}$$
+   衡量灵巧度变化的剧烈程度。
+
+3. **有效工作空间比**
+   $$\eta_W = \frac{V(\mu > \mu_{threshold})}{V_{total}}$$
+   通常取$\mu_{threshold} = 0.3$。
+
+**灵巧度分布特性**
+
+Delta机构的灵巧度分布：
+
+1. **中心区域**：$\mu \approx 0.7-0.9$，适合精密打印
+2. **中间区域**：$\mu \approx 0.3-0.7$，常规打印
+3. **边缘区域**：$\mu < 0.3$，避免使用
+
+灵巧度等值面近似为同心球面：
+$$\mu(r) \approx \mu_0 \exp(-\alpha r^2)$$
+
+**优化策略**
+
+1. **几何参数优化**
+   $$\min_{R,r,L,l} \int_W [\mu_{target} - \mu(x,y,z)]^2 dV$$
+   
+   约束：
+   - $V_{workspace} > V_{required}$
+   - $\mu_{min} > 0.2$
+   - 结构不干涉
+
+2. **工作点选择**
+   优先在高灵巧度区域安排打印任务：
+   $$\mathbf{P}_{optimal} = \arg\max_{\mathbf{P} \in W} \mu(\mathbf{P})$$
+
+3. **路径规划优化**
+   考虑灵巧度的路径代价：
+   $$C_{path} = \int_0^T \frac{1}{\mu(s(t))} \cdot ||\dot{s}(t)|| dt$$
+
+**实际应用建议**
+
+- 将复杂细节放置在工作空间中心
+- 避免在$\mu < 0.3$区域进行精细操作
+- 使用动态速度限制：$v_{max}(\mathbf{P}) = v_0 \cdot \mu(\mathbf{P})$
+- 定期标定系统以补偿低灵巧度区域误差
 
 ## 2.3 CoreXY运动耦合分析
 
-CoreXY是一种巧妙的皮带传动方案，通过两个电机的协同运动实现XY平面内的快速定位。其特点是打印头质量轻、电机固定安装，适合高速打印。
+CoreXY是一种巧妙的皮带传动方案，通过两个电机的协同运动实现XY平面内的快速定位。其特点是打印头质量轻、电机固定安装，适合高速打印。这种设计最早由MIT的Ilan Moyer提出，现已成为高端3D打印机的主流架构。CoreXY的精髓在于通过运动耦合换取机械简洁性和动态性能，但这种耦合也带来了独特的控制挑战和调试要求。理解其工作原理对于发挥其性能潜力至关重要。
 
 ### 2.3.1 皮带路径设计原理
 
-CoreXY采用单根长皮带，通过特殊的绕线方式实现运动耦合。皮带路径示意图（俯视）：
+CoreXY的皮带路径设计是其核心创新，通过巧妙的几何配置实现了运动的优雅耦合。理解皮带路径不仅是装配调试的基础，也是分析系统动力学特性的关键。正确的皮带张紧和路径设置直接影响打印精度和速度上限。
+
+CoreXY采用单根长皮带（或两根独立皮带），通过特殊的绕线方式实现运动耦合：
 
 ```
     M1 ←─────────────────────→ M2
@@ -184,31 +480,97 @@ CoreXY采用单根长皮带，通过特殊的绕线方式实现运动耦合。�
      └─────┤  Carriage   ├──────┘
            │             │
            └─────────────┘
+           
+  详细皮带路径（8字形交叉）：
+     M1 ──→ A ──→ B ──→ C ──→ D
+              ╲  ╱ ╲  ╱
+               ╳   ╳  (crossing)
+              ╱  ╲ ╱  ╲
+     M2 ←── H ←── G ←── F ←── E
 ```
 
-关键设计原则：
-1. 皮带在打印头处形成90°夹角
-2. 两侧皮带长度变化相互补偿
-3. 皮带总长度恒定
+**关键设计原则**：
+
+1. **90°夹角原则**
+   皮带在打印头处形成90°夹角，确保X、Y方向力的正交分解：
+   $$\vec{F}_x = F_{belt1} \cos(45°) + F_{belt2} \cos(45°)$$
+   $$\vec{F}_y = F_{belt1} \sin(45°) - F_{belt2} \sin(45°)$$
+
+2. **长度补偿原则**
+   打印头移动时，一侧皮带缩短的长度等于另一侧延长的长度：
+   $$\Delta L_1 + \Delta L_2 = 0$$
+   这保证了皮带总长度恒定，避免张力变化。
+
+3. **对称性原则**
+   左右对称的布局确保了系统的各向同性，避免了方向依赖的误差。
+
+**皮带张力分析**
+
+理想张力设定：
+$$T_{optimal} = \sqrt{\frac{m_{carriage} \cdot a_{max} \cdot L}{2 \cdot \delta_{allowable}}}$$
+
+其中：
+- $m_{carriage}$：打印头质量
+- $a_{max}$：最大加速度
+- $L$：皮带跨度
+- $\delta_{allowable}$：允许变形量
+
+典型值：T = 60-80N，产生约6-8Hz的基频。
 
 ### 2.3.2 运动方程推导
 
-设电机M1、M2的转角为 $\theta_1, \theta_2$，皮带轮半径为 $r$。打印头位置 $(x, y)$ 与电机转角的关系：
+CoreXY的运动方程揭示了其耦合控制的数学本质。通过线性变换，两个旋转自由度被映射为两个平移自由度，这种优雅的数学关系使得控制算法相对简单，同时保持了高动态性能。深入理解这些方程对于优化运动规划和故障诊断都很重要。
 
-$$x = \frac{r}{2}(\theta_1 + \theta_2)$$
-$$y = \frac{r}{2}(\theta_1 - \theta_2)$$
+**基本运动学关系**
 
-矩阵形式：
+设电机M1、M2的转角为 $\theta_1, \theta_2$，皮带轮半径为 $r$（或节圆半径 $r = N_{teeth} \cdot pitch / (2\pi)$）。
 
-$$\begin{bmatrix} x \\ y \end{bmatrix} = \frac{r}{2} \begin{bmatrix} 1 & 1 \\ 1 & -1 \end{bmatrix} \begin{bmatrix} \theta_1 \\ \theta_2 \end{bmatrix}$$
+通过分析皮带长度变化，可得打印头位置与电机转角的关系：
 
-逆变换（给定目标位置求电机转角）：
+当M1转动$\theta_1$，M2静止：打印头沿45°方向移动
+当M2转动$\theta_2$，M1静止：打印头沿-45°方向移动
 
-$$\begin{bmatrix} \theta_1 \\ \theta_2 \end{bmatrix} = \frac{1}{r} \begin{bmatrix} 1 & 1 \\ 1 & -1 \end{bmatrix} \begin{bmatrix} x \\ y \end{bmatrix}$$
+叠加原理给出：
+$$x = \frac{r}{\sqrt{2}}(\theta_1 \cos(45°) + \theta_2 \cos(45°)) = \frac{r}{2}(\theta_1 + \theta_2)$$
+$$y = \frac{r}{\sqrt{2}}(\theta_1 \sin(45°) - \theta_2 \sin(45°)) = \frac{r}{2}(\theta_1 - \theta_2)$$
 
-速度关系：
+**矩阵表示**
 
-$$\begin{bmatrix} \dot{x} \\ \dot{y} \end{bmatrix} = \frac{r}{2} \begin{bmatrix} 1 & 1 \\ 1 & -1 \end{bmatrix} \begin{bmatrix} \omega_1 \\ \omega_2 \end{bmatrix}$$
+变换矩阵：
+$$\mathbf{T} = \frac{r}{2} \begin{bmatrix} 1 & 1 \\ 1 & -1 \end{bmatrix}$$
+
+正运动学：
+$$\begin{bmatrix} x \\ y \end{bmatrix} = \mathbf{T} \begin{bmatrix} \theta_1 \\ \theta_2 \end{bmatrix}$$
+
+逆运动学：
+$$\begin{bmatrix} \theta_1 \\ \theta_2 \end{bmatrix} = \mathbf{T}^{-1} \begin{bmatrix} x \\ y \end{bmatrix} = \frac{1}{r} \begin{bmatrix} 1 & 1 \\ 1 & -1 \end{bmatrix} \begin{bmatrix} x \\ y \end{bmatrix}$$
+
+注意：$\mathbf{T}^{-1} = \frac{2}{r} \mathbf{T}^T / 2$，变换矩阵近似正交（差一个缩放因子）。
+
+**速度和加速度关系**
+
+速度雅可比：
+$$\begin{bmatrix} \dot{x} \\ \dot{y} \end{bmatrix} = \mathbf{T} \begin{bmatrix} \omega_1 \\ \omega_2 \end{bmatrix}$$
+
+加速度关系：
+$$\begin{bmatrix} \ddot{x} \\ \ddot{y} \end{bmatrix} = \mathbf{T} \begin{bmatrix} \alpha_1 \\ \alpha_2 \end{bmatrix}$$
+
+**力矩与力的关系**
+
+根据虚功原理：
+$$\begin{bmatrix} \tau_1 \\ \tau_2 \end{bmatrix} = \mathbf{T}^T \begin{bmatrix} F_x \\ F_y \end{bmatrix} = \frac{r}{2} \begin{bmatrix} 1 & 1 \\ 1 & -1 \end{bmatrix} \begin{bmatrix} F_x \\ F_y \end{bmatrix}$$
+
+这表明：
+- X方向力由两电机均担
+- Y方向力造成差动力矩
+
+**步进电机控制的离散化**
+
+步数计算：
+$$N_1 = \frac{(x + y) \cdot steps\_per\_mm}{\sqrt{2}}$$
+$$N_2 = \frac{(x - y) \cdot steps\_per\_mm}{\sqrt{2}}$$
+
+其中 $steps\_per\_mm = \frac{n \cdot S}{\pi d}$，$n$为细分数，$S$为每转步数。
 
 ### 2.3.3 电机同步要求
 
