@@ -6,24 +6,51 @@
 
 增材制造（Additive Manufacturing, AM）是通过逐层堆积材料来构建三维实体的制造技术总称。与传统的减材制造（如CNC加工）和等材制造（如注塑成型）相比，增材制造具有独特的优势：设计自由度高、无需模具、小批量成本优势明显。
 
+从信息论角度看，3D打印本质上是一个从数字信息（CAD模型）到物理实体的转换过程。这个过程可以用信息熵的概念来理解：原始CAD模型包含了完整的几何信息（低熵状态），经过切片离散化后信息熵增加，最终通过材料沉积将信息固化为物理形态。每种打印技术在这个信息传递链中的保真度不同，这直接决定了其精度上限。
+
+增材制造的经济学模型也与传统制造截然不同。传统制造的单位成本曲线呈现典型的规模经济特征：
+
+$$C_{unit,traditional} = \frac{C_{tooling}}{N} + C_{material} + C_{labor}$$
+
+其中模具成本$C_{tooling}$被产量N分摊。而增材制造的成本结构则相对平坦：
+
+$$C_{unit,AM} = C_{material} + \frac{C_{machine} \cdot t_{print}}{T_{lifetime}} + C_{labor}$$
+
+这种成本结构使得增材制造在小批量、定制化生产中具有显著优势。交叉点产量$N_{crossover}$可通过求解两条成本曲线的交点获得，通常在几百到几千件之间，具体取决于零件复杂度和材料选择。
+
 ### 1.1.1 技术分类体系
 
-根据ISO/ASTM 52900标准，3D打印技术可分为七大类：
+根据ISO/ASTM 52900标准，3D打印技术可分为七大类。这种分类主要基于材料状态转换机制：固-液-固（熔融类）、液-固（光聚合类）、粉-固（烧结类）、以及其他特殊转换路径。每种机制的物理约束决定了其应用边界。
+
+从能量密度角度，不同技术覆盖了极宽的范围：从FDM的低能量密度（~10 J/mm³）到SLM的高能量密度（~100-1000 J/mm³）。能量密度E可表示为：
+
+$$E = \frac{P}{v \cdot h \cdot w}$$
+
+其中P是功率，v是扫描速度，h是层厚，w是线宽。这个参数直接影响材料的微观结构和最终性能。
 
 1. **材料挤出（Material Extrusion）**
    - 代表技术：FDM (Fused Deposition Modeling), FFF (Fused Filament Fabrication)
    - 原理：热塑性材料通过加热喷嘴挤出并逐层堆积
    - 材料形态：丝材（直径1.75mm或2.85mm）
+   - 物理过程：材料经历玻璃化转变（Tg）或熔融（Tm），在半熔融状态下通过压力驱动流经收缩喷嘴，发生剪切变稀现象。挤出物在空气中快速冷却，与已沉积层通过分子扩散形成界面结合。整个过程涉及非等温非牛顿流体力学、传热学和高分子物理的耦合。
+   - 关键参数：温度场分布$T(x,y,z,t)$、剪切速率$\dot{\gamma} = 4Q/(\pi r^3)$、冷却速率$dT/dt$
 
 2. **光聚合（Vat Photopolymerization）**
    - 代表技术：SLA (Stereolithography), DLP (Digital Light Processing), LCD
    - 原理：液态光敏树脂在紫外光照射下选择性固化
    - 光源类型：激光点扫描(SLA)、投影面曝光(DLP)、LCD掩膜(MSLA)
+   - 化学机制：光引发剂吸收光子跃迁至激发态，产生自由基或阳离子引发聚合。反应速率遵循Trommsdorff-Norrish效应，即凝胶效应导致的自加速现象。转化率α与时间的关系可用Kamal-Sourour模型描述：
+   $$\frac{d\alpha}{dt} = (k_1 + k_2\alpha^m)(1-\alpha)^n$$
+   其中$k_1$、$k_2$是速率常数，m、n是反应级数。光强分布的非均匀性通过点扩散函数(PSF)描述，决定了横向分辨率极限。
 
 3. **粉末床熔融（Powder Bed Fusion）**
    - 代表技术：SLS (Selective Laser Sintering), SLM (Selective Laser Melting), EBM
    - 原理：激光或电子束选择性熔化/烧结粉末颗粒
    - 材料范围：塑料粉末、金属粉末、陶瓷粉末
+   - 传热机制：激光能量通过表面吸收转化为热能，形成温度梯度驱动的热传导。熔池内部存在Marangoni对流（表面张力梯度驱动）和浮力对流，其无量纲数表征：
+   $$Ma = \frac{\partial\gamma/\partial T \cdot \Delta T \cdot L}{\mu \alpha}$$
+   $$Ra = \frac{g\beta\Delta T L^3}{\nu\alpha}$$
+   其中Ma是Marangoni数，Ra是Rayleigh数。当Ma > 10⁵时表面张力对流主导，影响熔池形貌和缺陷形成。
 
 4. **材料喷射（Material Jetting）**
    - 代表技术：PolyJet, MultiJet
@@ -47,7 +74,17 @@
 
 ### 1.1.2 性能指标对比
 
-不同技术在关键性能指标上存在显著差异：
+不同技术在关键性能指标上存在显著差异。这些差异源于底层物理机制的本质区别：相变动力学、传热传质速率、以及材料流变特性。理解这些差异有助于技术选型和参数优化。
+
+精度的理论极限由三个因素决定：(1)最小可控单元尺寸（如激光光斑、喷嘴直径）；(2)材料的最小特征尺寸（如粉末粒径、聚合物链尺度）；(3)物理扩散长度（热扩散、分子扩散）。实际精度通常由这三者中的最大值决定：
+
+$$\Delta_{min} = \max(\Delta_{control}, \Delta_{material}, \Delta_{diffusion})$$
+
+速度限制则主要来自能量传递速率。对于热过程，最大速度受限于：
+
+$$v_{max} \propto \frac{k\Delta T}{\rho c_p L_{melt}}$$
+
+其中k是热导率，ΔT是温差，$L_{melt}$是相变潜热。这解释了为什么金属打印（高热导率、高熔点）比塑料打印慢一个数量级。
 
 ```
 技术类型    精度(μm)   速度(cm³/h)   材料成本($/kg)   设备成本($)
@@ -61,7 +98,19 @@ PolyJet     15-30       5-30          200-500         50k-500k
 
 ### 1.1.3 材料特性矩阵
 
-材料选择直接影响打印质量和应用场景：
+材料选择直接影响打印质量和应用场景。从材料科学角度，3D打印材料需要满足特定的加工窗口和性能要求。这个加工窗口可以用多维相空间表示，其中关键维度包括：温度T、剪切速率$\dot{\gamma}$、冷却速率$\dot{T}$，以及特征时间尺度比如松弛时间$\tau_{relax}$。
+
+材料的可打印性指数(Printability Index, PI)可定义为：
+
+$$PI = \frac{(T_{process} - T_{degradation})}{T_{process} - T_{solidification}} \cdot \frac{\tau_{solidification}}{\tau_{flow}} \cdot f(\eta, \dot{\gamma})$$
+
+其中第一项表征热稳定窗口，第二项表征流动-固化时间匹配，第三项是流变特性函数。PI > 1表示材料具有良好的可打印性。
+
+不同材料体系的时间-温度-转变(TTT)图谱决定了其加工路径。例如，半结晶聚合物需要控制冷却速率以获得合适的结晶度：
+
+$$X_c(t) = 1 - \exp\left(-\int_0^t K(T(\tau))d\tau\right)$$
+
+其中K(T)是温度相关的结晶速率常数，遵循Hoffman-Lauritzen理论。
 
 - **热塑性塑料**（FDM）：PLA、ABS、PETG、TPU、Nylon、PC
   - 玻璃化温度Tg范围：55°C (PLA) - 150°C (PC)
@@ -80,11 +129,19 @@ PolyJet     15-30       5-30          200-500         50k-500k
 
 ## 1.2 FDM/FFF工作原理与数学模型
 
-熔融沉积成型（FDM/FFF）是应用最广泛的桌面级3D打印技术。理解其物理过程和数学模型对于优化打印参数至关重要。
+熔融沉积成型（FDM/FFF）是应用最广泛的桌面级3D打印技术。理解其物理过程和数学模型对于优化打印参数至关重要。FDM技术的核心在于精确控制热塑性材料的相变过程：从固态丝材到熔融态，再到最终的固化成型。
+
+从Fourier传热定律出发，挤出过程的温度场满足：
+
+$$\nabla \cdot (k\nabla T) + \dot{q} = \rho c_p \frac{\partial T}{\partial t} + \rho c_p \mathbf{v} \cdot \nabla T$$
+
+其中最后一项是对流项，在高速挤出时不可忽略。该方程的解决定了挤出物的温度历史，进而影响微观结构和力学性能。
+
+挤出系统的设计从根本上是一个多物理场耦合问题。需要同时考虑：(1)机械驱动的力传递；(2)热场的建立与维持；(3)流体的剪切流动；(4)材料的相变动力学。这些过程相互影响，构成了复杂的非线性系统。
 
 ### 1.2.1 挤出过程建模
 
-材料在挤出系统中经历三个阶段：固体输送、熔融、熔体流动。
+材料在挤出系统中经历三个阶段：固体输送、熔融、熔体流动。每个阶段的物理机制不同，需要分别建模。
 
 **固体输送段**的推力平衡方程：
 
@@ -93,6 +150,18 @@ $$F_{push} = F_{friction} + F_{pressure}$$
 其中推力来自步进电机通过齿轮施加：
 
 $$F_{push} = \frac{\tau_{motor} \cdot r_{gear}}{r_{filament}}$$
+
+摩擦力取决于丝材与导管的接触状态。对于Bowden系统（远程挤出），摩擦损失遵循Coulomb模型：
+
+$$F_{friction} = \mu N \cdot L_{tube} = \mu \frac{F_{push}}{R_{curvature}} \cdot L_{tube}$$
+
+其中$R_{curvature}$是导管曲率半径。这解释了为什么Bowden系统对柔性材料（如TPU）效果较差——柔性材料在压缩下屈曲，增加了法向力和摩擦损失。
+
+直驱系统（Direct Drive）的优势在于消除了长距离传输的摩擦损失，但代价是增加了打印头的质量。这导致惯性增加：
+
+$$a_{max} = \frac{F_{motor} - F_{friction,linear}}{m_{printhead} + m_{extruder}}$$
+
+因此存在速度-精度的权衡。
 
 **熔融段**的能量平衡：
 
@@ -105,6 +174,18 @@ $$\dot{m} \cdot c_p \cdot (T_{melt} - T_{feed}) + \dot{m} \cdot H_f = \dot{Q}_{h
 - $\dot{Q}_{heater}$ = 加热功率 (W)
 - $\dot{Q}_{loss}$ = 热损失 (W)
 
+熔融区的长度$L_{melt}$是关键参数，它决定了最大挤出速率。根据Tadmor模型，熔融长度与进料速度的关系为：
+
+$$L_{melt} = \frac{k(T_{heater} - T_{melt})}{\dot{m}c_p} \cdot \ln\left(\frac{T_{heater} - T_{feed}}{T_{heater} - T_{melt}}\right)$$
+
+当$L_{melt}$超过加热块长度时，会出现未完全熔化的“硬芯”，导致挤出不均匀或堵头。这就是为什么高速打印需要更长的加热区或更高的温度。
+
+热损失主要通过三种途径：(1)向散热器的导热；(2)向环境的对流和辐射；(3)通过丝材的轴向导热。热管理（heat break）的设计就是为了最小化第三种损失：
+
+$$\dot{Q}_{axial} = kA\frac{dT}{dx} \approx \frac{kA(T_{hot} - T_{cold})}{L_{heatbreak}}$$
+
+通常使用低热导率材料（如不锈钢、钳合金）制作热管理。
+
 **喷嘴流动**遵循Hagen-Poiseuille定律（假设牛顿流体）：
 
 $$\Delta P = \frac{8 \mu L Q}{\pi r^4}$$
@@ -116,6 +197,24 @@ $$\Delta P = \frac{8 \mu L Q}{\pi r^4}$$
 - $Q$ = 体积流率 (m³/s)
 - $r$ = 喷嘴半径 (m)
 
+然而，大多数热塑性聚合物呈现非牛顿流体特性，特别是剪切变稀。粘度与剪切速率的关系可用Power-law模型描述：
+
+$$\mu(\dot{\gamma}) = K\dot{\gamma}^{n-1}$$
+
+其中K是稠度系数，n是流动指数（n < 1表示剪切变稀）。对于大多数FDM材料，n在0.3-0.6之间。
+
+考虑非牛顿效应后的压降修正为：
+
+$$\Delta P = \frac{2KL}{r}\left(\frac{3n+1}{n}\right)^n\left(\frac{Q}{\pi r^3}\right)^n$$
+
+这表明压降与流量的关系不再是线性的，而是幂次关系。这对于设计挤出系统和预测最大挤出速率具有重要意义。
+
+温度对粘度的影响可用Williams-Landel-Ferry (WLF)方程描述：
+
+$$\log\left(\frac{\mu(T)}{\mu(T_r)}\right) = -\frac{C_1(T-T_r)}{C_2+(T-T_r)}$$
+
+其中$T_r$是参考温度，$C_1$、$C_2$是WLF常数。这解释了为什么温度的微小变化会显著影响挤出行为。
+
 ### 1.2.2 丝材膨胀与收缩
 
 挤出的熔融材料会发生膨胀（die swell），膨胀比B定义为：
@@ -123,6 +222,22 @@ $$\Delta P = \frac{8 \mu L Q}{\pi r^4}$$
 $$B = \frac{D_{extrudate}}{D_{nozzle}} = 1 + \frac{1}{2}\left(\frac{\tau_w}{\sigma_y}\right)^{0.5}$$
 
 其中$\tau_w$是壁面剪切应力，$\sigma_y$是屈服应力。
+
+Die swell的物理机制源于弹性回复。聚合物链在喷嘴内部受到剪切变形后储存了弹性能，离开喷嘴后这部分能量释放，导致径向膨胀。Weissenberg数可以表征这种弹性效应：
+
+$$Wi = \lambda \dot{\gamma} = \lambda \frac{4Q}{\pi r^3}$$
+
+其中$\lambda$是松弛时间。当Wi > 1时，弹性效应主导，die swell显著。
+
+实际挤出宽度的预测需要考虑多个因素：
+
+$$w_{actual} = D_{nozzle} \cdot B \cdot f_{stretch} \cdot f_{gravity}$$
+
+其中：
+- $f_{stretch} = (v_{print}/v_{exit})^{-0.5}$ 是拉伸因子
+- $f_{gravity} = 1 + \frac{\rho g h^2}{8\sigma}$ 是重力下垂因子
+
+这些因子解释了为什么实际挤出宽度通常是喷嘴直径的1.1-1.3倍。
 
 冷却过程的体积收缩率：
 
@@ -132,6 +247,12 @@ $$\varepsilon_v = \alpha \cdot (T_{extrude} - T_{ambient}) + \beta \cdot \chi$$
 - $\alpha$ = 热膨胀系数 (1/K)
 - $\beta$ = 结晶收缩系数
 - $\chi$ = 结晶度
+
+收缩应力的积累是翁曲的主要原因。每一层的收缩都会在前一层中产生内应力。当积累应力超过床面附着力时：
+
+$$\sigma_{accumulated} = E\alpha\Delta T \cdot n_{layers} > \tau_{adhesion}$$
+
+就会发生翁曲。预防翁曲的策略包括：(1)加热床减小ΔT；(2)使用低收缩率材料；(3)优化零件取向减小截面积；(4)添加brim或raft增加附着面积。
 
 ### 1.2.3 层间结合模型
 
@@ -148,9 +269,36 @@ $$t_{reptation} = \frac{\zeta N^3 b^2}{k_B T}$$
 - $b$ = Kuhn长度
 - $k_B$ = 玻尔兹曼常数
 
+层间结合的微观过程可分为五个阶段：
+
+1. **表面接触**：新挤出的熔融材料与已固化层接触
+2. **表面润湿**：熔体在表面张力作用下铺展
+3. **热激活**：已固化层的表层分子被重新加热至Tg以上
+4. **分子扩散**：聚合物链跨过界面相互渗透
+5. **缠结固化**：随着冷却，分子链缠结形成牢固结合
+
+界面温度的演化可用半无限体热传导模型近似：
+
+$$T_{interface}(t) = T_{new} - (T_{new} - T_{old})\cdot\text{erfc}\left(\frac{z}{2\sqrt{\alpha t}}\right)$$
+
+其中erfc是互补误差函数。当$T_{interface} > T_g$的时间越长，结合强度越高。
+
+扩散深度可用de Gennes的scaling理论估算：
+
+$$\delta(t) \sim \left(\frac{Dt}{N}\right)^{1/4} \cdot N^{1/2}b$$
+
+其中D是链段扩散系数。当$\delta$超过回转半径$R_g$时，才能形成有效的机械缠结。
+
 温度对结合的影响通过Arrhenius关系描述：
 
 $$D(T) = D_0 \exp\left(-\frac{E_a}{RT}\right)$$
+
+结合强度的实验测量通常使用拉伸、剪切或剥离测试。结果表明，层间结合强度通常只有本体强度的20-80%。影响因素包括：
+
+- **挤出温度**：温度每增加10°C，结合强度约增加10-15%
+- **层厚**：较薄的层厚有利于热传递和重新加热
+- **打印速度**：速度过快减少接触时间，不利于扩散
+- **填充图案**：相邻线条的重叠程度影响接触面积
 
 ### 1.2.4 打印速度限制
 
@@ -168,9 +316,50 @@ $$D(T) = D_0 \exp\left(-\frac{E_a}{RT}\right)$$
 实际最大速度：
 $$v_{print,max} = \min(v_{max,melt}, v_{max,force}, v_{max,motion})$$
 
+每个限制因素在不同情况下会成为瓶颈：
+
+**熔化速率瓶颈**通常出现在：
+- 大流量打印（厚层、宽线宽）
+- 低温打印（ΔT较小）
+- 高熔点材料（PC、Nylon）
+
+解决方案：增加加热功率、提高温度、使用火山喷嘴（增加加热区长度）。
+
+**挤出力瓶颈**常见于：
+- 高粘度材料
+- 长Bowden系统
+- 小喷嘴直径（< 0.3mm）
+
+解决方案：使用高扭矩挤出机、直驱系统、优化温度。
+
+**运动系统瓶颈**主要影响：
+- 小特征打印
+- 高加速度要求
+- 复杂路径
+
+加速度限制由步进电机扭矩和惯性决定：
+
+$$a_{max} = \frac{\tau_{motor} \cdot i_{reduction} \cdot \eta}{(m_{moving} + \frac{J_{rotor}}{r_{pulley}^2}) \cdot r_{pulley}}$$
+
+其中$J_{rotor}$是转子转动惯量，η是传动效率。
+
+速度波动对质量的影响可用脉动流量模型描述：
+
+$$Q(t) = Q_0(1 + A\sin(\omega t))$$
+
+其中A是波动幅度，ω是频率。这会导致表面波纹（ghosting/ringing），可通过输入整形（input shaping）抑制。
+
 ## 1.3 SLA/DLP光聚合动力学
 
 光聚合3D打印通过紫外光引发液态树脂的聚合反应实现选择性固化。理解其反应动力学对于控制固化深度和精度至关重要。
+
+光聚合技术的发展经历了多个阶段：从最早的点扫描SLA，到面曝光DLP，再到连续CLIP技术。每次技术迭代都是对光化学反应控制的深化理解。
+
+光聚合的本质是将光子能量转化为化学键能。这个过程的量子效率Φ决定了能量利用率：
+
+$$\Phi = \frac{\text{number of reacted molecules}}{\text{number of absorbed photons}}$$
+
+对于高效光引发剂，Φ可以大于1（链式反应），但通常在0.1-0.5之间。这意味着大部分光能被转化为热能，需要考虑热效应。
 
 ### 1.3.1 光聚合反应机理
 
@@ -188,6 +377,16 @@ $$R_i = 2f\phi I_0 [PI] \left(1 - e^{-2.303\varepsilon[PI]z}\right)$$
 - $I_0$ = 入射光强 (mW/cm²)
 - $[PI]$ = 光引发剂浓度 (mol/L)
 - $\varepsilon$ = 摩尔消光系数 (L/mol·cm)
+
+光引发剂的选择至关重要。理想的光引发剂应具有：
+- 在工作波长处有高吸收（ε > 100 L/mol·cm）
+- 高量子产率（Φ > 0.3）
+- 与树脂体系相容
+- 存储稳定性
+
+常用的光引发剂包括：
+- Type I：裂解型（如DMPA、Irgacure 184）
+- Type II：夺氢型（如二苯甲酮/胺类体系）
 
 **增长（Propagation）**：
 $$R_n^\bullet + M \xrightarrow{k_p} R_{n+1}^\bullet$$
@@ -216,6 +415,18 @@ $$C_d = D_p \ln\left(\frac{E}{E_c}\right)$$
 透射深度由Beer-Lambert定律决定：
 
 $$D_p = \frac{1}{2.303(\varepsilon_{PI}[PI] + \varepsilon_{resin}[resin])}$$
+
+但实际情况更复杂。树脂的光学性质会随着固化发生变化：
+
+$$\varepsilon(\alpha) = \varepsilon_0(1-\alpha) + \varepsilon_{polymer}\alpha$$
+
+其中α是转化率。这种变化导致固化前沿不是理想的阶跃，而是渐变过渡。
+
+横向固化宽度也遵循类似规律：
+
+$$W_c = W_p \ln\left(\frac{E_{max}}{E_c}\right)$$
+
+其中$W_p$是光束半宽，$E_{max}$是光束中心强度。这解释了为什么实际线宽大于光束直径。
 
 ### 1.3.3 氧阻聚效应
 
