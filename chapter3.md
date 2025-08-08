@@ -8,101 +8,318 @@
 
 ### 3.1.1 PID控制理论基础
 
-PID（比例-积分-微分）控制器是3D打印机温度控制的基石。对于挤出头和热床的温度控制，系统可以建模为一阶加延迟系统：
+PID（比例-积分-微分）控制器是3D打印机温度控制的基石，其性能直接影响打印质量。温度波动会导致挤出量变化、层间结合强度不一致，甚至材料降解。现代3D打印机的温度控制精度要求达到±0.5°C，这需要精心设计的控制系统。
+
+对于挤出头和热床的温度控制，系统可以建模为一阶加延迟系统：
 
 $$G(s) = \frac{K_p e^{-\tau_d s}}{\tau_p s + 1}$$
 
-其中$K_p$是过程增益，$\tau_p$是时间常数，$\tau_d$是纯延迟。
+其中$K_p$是过程增益（°C/W），$\tau_p$是时间常数（秒），$\tau_d$是纯延迟（秒）。典型参数范围：
+- 挤出头：$K_p = 0.5-3°C/W$，$\tau_p = 20-60s$，$\tau_d = 2-8s$
+- 热床：$K_p = 0.1-0.5°C/W$，$\tau_p = 60-300s$，$\tau_d = 5-15s$
 
 PID控制器的传递函数为：
 
 $$C(s) = K_p \left(1 + \frac{1}{T_i s} + T_d s\right) = K_p + \frac{K_i}{s} + K_d s$$
 
-离散化后的位置式PID算法：
+控制器输出与误差的关系在时域中表示为：
+
+$$u(t) = K_p e(t) + K_i \int_0^t e(\tau) d\tau + K_d \frac{de(t)}{dt}$$
+
+离散化是数字实现的关键步骤。使用采样周期$\Delta t$（通常100-1000ms），位置式PID算法：
 
 $$u(k) = K_p e(k) + K_i \sum_{j=0}^{k} e(j) \Delta t + K_d \frac{e(k) - e(k-1)}{\Delta t}$$
 
-增量式PID算法（避免积分饱和）：
+增量式PID算法（避免积分饱和和无扰切换）：
 
 $$\Delta u(k) = K_p [e(k) - e(k-1)] + K_i e(k) \Delta t + K_d \frac{e(k) - 2e(k-1) + e(k-2)}{\Delta t}$$
 
+实际系统中，PWM占空比与PID输出的映射关系：
+
+$$D_{PWM} = \text{saturate}\left(\frac{u(k)}{u_{max}}, 0, 1\right)$$
+
+功率输出考虑加热器电阻和电源电压：
+
+$$P_{heater} = D_{PWM} \cdot \frac{V^2}{R_{heater}}$$
+
+热平衡方程描述了系统的动态特性：
+
+$$C_{thermal} \frac{dT}{dt} = P_{heater} - h \cdot A \cdot (T - T_{ambient}) - \epsilon \sigma A (T^4 - T_{ambient}^4)$$
+
+其中$C_{thermal}$是热容，$h$是对流传热系数，$A$是表面积，$\epsilon$是发射率，$\sigma$是斯特藩-玻尔兹曼常数。
+
 ### 3.1.2 自整定算法
 
-Ziegler-Nichols方法通过临界振荡确定参数：
+手动调参耗时且需要经验，自整定算法能自动识别系统特性并计算合适的PID参数。3D打印机固件中常用的几种方法各有优劣。
 
-1. 设置$K_i = K_d = 0$，逐渐增加$K_p$直到系统临界振荡
-2. 记录临界增益$K_u$和振荡周期$T_u$
+**Ziegler-Nichols闭环法**（最常用）：
+
+该方法通过诱导系统临界振荡来确定参数：
+
+1. 设置$K_i = K_d = 0$，从小值开始逐渐增加$K_p$
+2. 当系统出现等幅持续振荡时，记录临界增益$K_u$和振荡周期$T_u$
 3. 根据Z-N公式计算PID参数：
 
-| 控制器类型 | $K_p$ | $T_i$ | $T_d$ |
-|-----------|-------|-------|-------|
-| P | $0.5K_u$ | - | - |
-| PI | $0.45K_u$ | $T_u/1.2$ | - |
-| PID | $0.6K_u$ | $T_u/2$ | $T_u/8$ |
+| 控制器类型 | $K_p$ | $T_i$ | $T_d$ | 特点 |
+|-----------|-------|-------|-------|------|
+| P | $0.5K_u$ | - | - | 有稳态误差 |
+| PI | $0.45K_u$ | $T_u/1.2$ | - | 无稳态误差，响应较慢 |
+| PID | $0.6K_u$ | $T_u/2$ | $T_u/8$ | 快速响应，可能超调 |
 
-Cohen-Coon方法基于阶跃响应：
+振荡检测算法（检测连续过零点）：
+$$\text{oscillating} = \sum_{i=1}^{N} \text{sign}(e(i)) \neq \text{sign}(e(i-1)) > N_{threshold}$$
 
-$$K_p = \frac{1.35}{K_p} \left(\frac{\tau_p}{\tau_d} + 0.18\right)$$
+**Cohen-Coon开环法**（适合大延迟系统）：
+
+基于阶跃响应的特征参数计算PID参数。首先施加阶跃输入，记录响应曲线，识别过程参数：
+
+- 过程增益：$K_p = \frac{\Delta y}{\Delta u}$
+- 延迟时间：$\tau_d$（输出开始变化的时间）
+- 时间常数：$\tau_p$（达到63.2%最终值的时间减去延迟）
+
+Cohen-Coon公式（修正原始公式中的符号错误）：
+
+$$K_c = \frac{1.35}{K_p} \left(\frac{\tau_p}{\tau_d} + 0.18\right)$$
 $$T_i = \tau_d \frac{2.5\tau_p + 0.5\tau_d}{\tau_p + 0.2\tau_d}$$
 $$T_d = \tau_d \frac{0.37\tau_p}{\tau_p + 0.2\tau_d}$$
 
+**继电反馈法**（Åström-Hägglund方法）：
+
+使用继电器替代比例控制器，自动产生极限环振荡：
+
+$$u(t) = \begin{cases}
++d & e(t) > +h \\
+-d & e(t) < -h \\
+u(t-1) & \text{otherwise}
+\end{cases}$$
+
+其中$d$是继电幅值，$h$是滞环宽度。从振荡中提取：
+- 临界增益：$K_u = \frac{4d}{\pi a}$（$a$是振荡幅值）
+- 临界周期：$T_u$直接测量
+
+**基于模型的自整定**（IMC方法）：
+
+内模控制基于系统模型设计控制器：
+
+$$K_p = \frac{\tau_p}{\lambda K_p}$$
+$$T_i = \tau_p$$
+$$T_d = \frac{\tau_d}{2}$$
+
+其中$\lambda$是调节参数（闭环时间常数），通常取$\lambda = \tau_d$获得鲁棒性能。
+
+**机器学习增强的自整定**：
+
+使用神经网络或强化学习优化PID参数：
+
+$$J = \int_0^T \left[ w_1 e^2(t) + w_2 u^2(t) + w_3 \left(\frac{du}{dt}\right)^2 \right] dt$$
+
+通过最小化代价函数$J$，使用梯度下降或遗传算法寻找最优参数。
+
 ### 3.1.3 改进型PID算法
 
-**带死区的PID**：减少控制器磨损
+标准PID算法在实际应用中存在诸多问题：积分饱和导致超调、微分对噪声敏感、设定值突变引起冲击等。改进型算法针对这些问题提供解决方案。
+
+**带死区的PID**：
+
+死区设计减少不必要的控制动作，延长加热器寿命：
+
 $$u(k) = \begin{cases}
 u_{PID}(k) & \text{if } |e(k)| > \delta \\
-0 & \text{if } |e(k)| \leq \delta
+u(k-1) & \text{if } |e(k)| \leq \delta
 \end{cases}$$
 
-**抗积分饱和PID**：限制积分项累积
+死区宽度$\delta$的选择需要平衡控制精度和执行器寿命。对于温度控制，典型值为0.1-0.5°C。自适应死区根据系统状态调整：
+
+$$\delta(k) = \delta_0 + k_\delta \cdot \text{var}(e[k-N:k])$$
+
+**抗积分饱和PID**：
+
+积分饱和是PID控制的常见问题，特别是在系统启动或大幅设定值变化时。几种抗饱和策略：
+
+1. 积分限幅（最简单）：
+$$I(k) = \text{saturate}\left(I(k-1) + K_i e(k) \Delta t, -I_{max}, I_{max}\right)$$
+
+2. 条件积分（只在输出未饱和时积分）：
 $$I(k) = \begin{cases}
-I(k-1) + K_i e(k) \Delta t & \text{if } |I(k-1)| < I_{max} \\
-I_{max} \cdot \text{sign}(I(k-1)) & \text{otherwise}
+I(k-1) + K_i e(k) \Delta t & \text{if } u_{min} < u(k-1) < u_{max} \\
+I(k-1) & \text{otherwise}
 \end{cases}$$
 
-**微分先行PID**：减少设定值突变的影响
+3. 反算法（Back-calculation）：
+$$I(k) = I(k-1) + K_i e(k) \Delta t + K_t (u_{sat} - u_{unsat})$$
+
+其中$K_t$是反算增益，$u_{sat}$是饱和后输出，$u_{unsat}$是饱和前输出。
+
+**微分先行PID**：
+
+标准PID对设定值求微分会产生冲击，微分先行只对过程变量求微分：
+
 $$u(k) = K_p e(k) + I(k) - K_d \frac{y(k) - y(k-1)}{\Delta t}$$
+
+进一步改进使用滤波微分项：
+$$D(k) = \alpha D(k-1) + (1-\alpha) K_d \frac{y(k) - y(k-1)}{\Delta t}$$
+
+其中$\alpha = \frac{T_f}{T_f + \Delta t}$，$T_f$是滤波时间常数。
+
+**设定值加权PID**：
+
+通过对设定值加权，平衡跟踪性能和扰动抑制：
+
+$$u(k) = K_p (\beta r(k) - y(k)) + I(k) + K_d (\gamma r(k) - y(k))$$
+
+典型取值：$\beta = 0.3-1.0$（比例加权），$\gamma = 0$（微分不作用于设定值）。
+
+**分段线性PID**：
+
+根据误差大小使用不同的增益，加快响应同时减少超调：
+
+$$K_p(e) = \begin{cases}
+K_{p,high} & |e| > e_{threshold} \\
+K_{p,low} + \frac{K_{p,high} - K_{p,low}}{e_{threshold}}|e| & |e| \leq e_{threshold}
+\end{cases}$$
 
 ### 3.1.4 多区域PID控制
 
-对于具有非线性特性的加热系统，采用分段PID：
+3D打印机的热系统表现出强非线性：低温时散热慢、高温时辐射散热显著、不同温度下材料特性变化。单一PID参数无法在全温度范围内获得最优性能。
+
+**温度分段策略**：
+
+根据工作温度划分控制区域，每个区域使用独立的PID参数：
 
 $$K_p(T) = \begin{cases}
-K_{p1} & T < T_1 \\
-K_{p2} & T_1 \leq T < T_2 \\
-K_{p3} & T \geq T_2
+K_{p1} & T < T_1 \text{（冷启动区）} \\
+K_{p2} & T_1 \leq T < T_2 \text{（工作区）} \\
+K_{p3} & T \geq T_2 \text{（高温区）}
 \end{cases}$$
 
-状态空间表示的增益调度：
-$$\dot{x} = A(\theta)x + B(\theta)u$$
-$$y = C(\theta)x$$
+典型分区（PLA材料）：
+- 冷启动区：$T < 100°C$，使用激进参数快速升温
+- 工作区：$100°C \leq T < 250°C$，精确控制
+- 高温区：$T \geq 250°C$，防止过热损坏
 
-其中$\theta$是调度变量（如温度范围）。
+参数平滑过渡避免切换震荡：
+
+$$K_p(T) = K_{pi} + (K_{p(i+1)} - K_{pi}) \cdot S\left(\frac{T - T_i}{T_{i+1} - T_i}\right)$$
+
+其中$S(x)$是平滑函数，如$S(x) = 3x^2 - 2x^3$（Hermite插值）。
+
+**增益调度控制**：
+
+使用状态空间模型实现连续的参数调度：
+
+$$\dot{x} = A(\theta)x + B(\theta)u$$
+$$y = C(\theta)x + D(\theta)u$$
+
+其中调度变量$\theta$可以是温度、功率或多个变量的组合。线性参数变化（LPV）模型：
+
+$$A(\theta) = A_0 + \sum_{i=1}^{n} \theta_i A_i$$
+
+**模糊PID控制**：
+
+使用模糊逻辑实现非线性增益调整。输入变量：误差$e$和误差变化率$\Delta e$。输出：PID参数修正因子。
+
+模糊规则示例：
+- IF $e$ is Large AND $\Delta e$ is Positive THEN $K_p$ is High
+- IF $e$ is Small AND $\Delta e$ is Zero THEN $K_i$ is Medium
+- IF $e$ is Zero AND $\Delta e$ is Negative THEN $K_d$ is Low
+
+隶属度函数（三角形）：
+$$\mu_{Small}(e) = \max\left(0, 1 - \frac{|e|}{e_{threshold}}\right)$$
+
+去模糊化（重心法）：
+$$K_p = \frac{\sum_i \mu_i \cdot K_{p,i}}{\sum_i \mu_i}$$
+
+**自适应多模型控制**：
+
+并行运行多个模型，根据性能选择最佳控制器：
+
+$$J_i(k) = \alpha J_i(k-1) + (1-\alpha)[y(k) - \hat{y}_i(k)]^2$$
+
+控制器选择：
+$$i^* = \arg\min_i J_i(k)$$
+
+切换时使用软切换避免跳变：
+$$u(k) = \sum_{i=1}^{N} w_i(k) u_i(k)$$
+
+其中权重$w_i(k) = \frac{e^{-\beta J_i(k)}}{\sum_j e^{-\beta J_j(k)}}$。
 
 ## 3.2 运动规划与加减速曲线
 
+运动规划决定了打印头如何在空间中移动，直接影响打印速度、精度和振动。良好的运动规划需要在速度、加速度、加加速度约束下，生成平滑的轨迹，同时最小化打印时间。
+
 ### 3.2.1 梯形速度曲线
 
-梯形速度曲线是最基础的运动规划方法。给定起点$x_0$、终点$x_f$、最大速度$v_{max}$、加速度$a$：
+梯形速度曲线因其简单高效而广泛应用于3D打印机。它将运动分为三个阶段：加速、匀速、减速，形成梯形的速度剖面。
+
+**基本梯形规划**：
+
+给定参数：
+- 起点位置：$x_0$
+- 终点位置：$x_f$ 
+- 最大速度：$v_{max}$
+- 加速度：$a$
+- 起始速度：$v_0$（通常为0）
+- 结束速度：$v_f$（通常为0）
 
 加速阶段（$0 \leq t \leq t_1$）：
-$$v(t) = at$$
-$$x(t) = x_0 + \frac{1}{2}at^2$$
+$$v(t) = v_0 + at$$
+$$x(t) = x_0 + v_0 t + \frac{1}{2}at^2$$
+$$a(t) = a$$
 
 匀速阶段（$t_1 < t \leq t_2$）：
 $$v(t) = v_{max}$$
-$$x(t) = x_0 + \frac{v_{max}^2}{2a} + v_{max}(t - t_1)$$
+$$x(t) = x_0 + \frac{v_{max}^2 - v_0^2}{2a} + v_{max}(t - t_1)$$
+$$a(t) = 0$$
 
 减速阶段（$t_2 < t \leq t_3$）：
 $$v(t) = v_{max} - a(t - t_2)$$
-$$x(t) = x_f - \frac{1}{2}a(t_3 - t)^2$$
+$$x(t) = x_f - v_f(t_3 - t) - \frac{1}{2}a(t_3 - t)^2$$
+$$a(t) = -a$$
 
-时间计算：
-$$t_1 = \frac{v_{max}}{a}$$
-$$t_3 = t_1 + \frac{x_f - x_0}{v_{max}}$$
+**时间参数计算**：
 
-当距离较短时退化为三角形速度曲线：
-$$v_{peak} = \sqrt{a(x_f - x_0)}$$
+加速时间：
+$$t_1 = \frac{v_{max} - v_0}{a}$$
+
+减速时间：
+$$t_3 - t_2 = \frac{v_{max} - v_f}{a}$$
+
+匀速距离：
+$$d_{cruise} = d_{total} - d_{accel} - d_{decel}$$
+
+其中：
+$$d_{accel} = \frac{v_{max}^2 - v_0^2}{2a}$$
+$$d_{decel} = \frac{v_{max}^2 - v_f^2}{2a}$$
+
+**三角形速度曲线**：
+
+当距离较短，无法达到最大速度时，曲线退化为三角形：
+
+$$v_{peak} = \sqrt{\frac{2a \cdot d_{total} + v_0^2 + v_f^2}{2}}$$
+
+判断条件：
+$$d_{total} < \frac{v_{max}^2 - v_0^2}{2a} + \frac{v_{max}^2 - v_f^2}{2a}$$
+
+**非对称梯形曲线**：
+
+考虑不同的加速和减速度（$a_{accel} \neq a_{decel}$）：
+
+$$t_1 = \frac{v_{max} - v_0}{a_{accel}}$$
+$$t_3 - t_2 = \frac{v_{max} - v_f}{a_{decel}}$$
+
+峰值速度（三角形情况）：
+$$v_{peak} = \frac{-v_0 a_{decel} - v_f a_{accel} + \sqrt{\Delta}}{a_{accel} + a_{decel}}$$
+
+其中：
+$$\Delta = (v_0 a_{decel} + v_f a_{accel})^2 + 2a_{accel} a_{decel} (a_{accel} + a_{decel}) d_{total}$$
+
+**实时轨迹生成**：
+
+步进频率计算（Bresenham-like算法）：
+$$f_{step}(t) = \frac{v(t)}{step_{size}}$$
+
+时间到步数的映射：
+$$n(t) = \int_0^t f_{step}(\tau) d\tau$$
 
 ### 3.2.2 S型速度曲线
 
